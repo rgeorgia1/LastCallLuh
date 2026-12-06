@@ -3,22 +3,23 @@
 A funny, mobile-first **2.5D synthwave dive-bar arcade fighting game** starring the crew from `Luh` — built with strict TypeScript, a custom **WebGL2 GLSL shader pipeline** (normal-mapped neon lighting, perspective wet-floor reflections, GPU bloom, and impact shockwaves), a procedural **80s Synthwave Fighting OST**, custom `"Luh"` vocal clips, PWA offline caching, and **Cloudflare Workers + SQLite Durable Objects** room-code multiplayer.
 
 ## Key Features
-- **2.5D Dive-Bar Graphics & Real-Time Shaders:** True perspective-projected checkered linoleum floor with rippled beer-puddle reflections, auto-baked 3D normal/specular maps on all buddy heads and props, up to 6 simultaneous colored point lights, volumetric neon light shafts, half-res GPU bloom, radial impact shockwaves, and an `FX: HIGH / LITE` toggle (plus automatic `Canvas2D` fallback).
-- **5 Unique Dive-Bar Fighters:**
+- **Illustrated Comic-Arcade 2.5D Stages & Shaders:** 3 selectable painted comic-ink stages (**2AM Main Bar**, **Back-Alley Patio**, **Last Call Billiards**) lit in real time by auto-baked WebGL2 normal maps, 6 dynamic colored point lights, beat-synced neon pulsing, perspective wet-floor puddle reflections, GPU bloom, impact shockwaves, and cheering bar crowd silhouettes (with `FX: HIGH / LITE` toggle + `Canvas2D` fallback).
+- **5 Unique Comic-Inked Fighters (Connected 2-Bone Rigs + Ghost Trails):**
   - **Jenkins** (*Wired Speedster*, `950 HP`) — *Trucker Hat Boomerang* & *2AM Laser Stare*
   - **D-Rock** (*Tipsy Bottle-Zoner*, `1000 HP`) — *Last-Call Bottle Lob* (shatters into slippery puddle) & *Keg Stand Crush*
   - **DoinSumfn** (*Heavyweight Anchor*, `1120 HP`, armored Heavy) — *Barstool Command Slam* & *Bouncer's Closing Time*
   - **Guyborg** (*Cyborg Counter-Tech*, `1020 HP`) — *Shoryu-Borg Uppercut* & *Short-Circuit Overload* (cartoon electric skeleton zap!)
   - **Drunk Ape** (*House Chaos Mascot*, `1000 HP`) — *Seasick Projectile Spew* & *Last Call Rampage*
-- **3 Game Modes:** **VS CPU** (`TIPSY` / `BUZZED` / `BLACKOUT`), **Local 2P Shared Keyboard**, and **Online 1v1 Room-Code Multiplayer** with `?room=CODE` invite links and deterministic GGPO-style rollback netcode.
-- **Dynamic Synthwave Fighting OST + `"Luh"` Vocals:** Lookahead Web Audio sequencer that shifts dynamically from *2AM Neon Jukebox* (`108 BPM` lobby) → *Last Call Throwdown* (`134 BPM` fight) → *Cut-Off Overdrive* (`146 BPM` low-HP / final round) with auto-ducking behind character-pitched `luh-1.wav`–`luh-6.wav` clips and iOS Safari Silent-switch unlock.
+- **Deep Arcade Combat & Presentation:** 3-hit alternating light target combos, Forward+Heavy lunges, double-tap/`Shift` Dash & Backdash with neon afterimage ghosts, unblockable Barroom Collar Throw, corner **Wall-Bounce** combo extenders with smashable Jukebox record-scratch & shattering bottles, **Guilty Gear-style diagonal Super Cut-Ins**, and an animated **VS Splash Screen**.
+- **3 Game Modes:** **VS CPU** (`TIPSY` / `BUZZED` / `BLACKOUT`), **Local 2P Shared Keyboard**, and **Online 1v1 Room-Code Multiplayer** with stage sync, `?room=CODE` invite links, and 24-tick deterministic rollback netcode.
+- **3 Full 8-Bar Synthwave Stage OSTs + `"Luh"` Vocals:** Lookahead Web Audio sequencer featuring *Last Call Throwdown* (`134 BPM`), *Neon Dumpster Drift* (`128 BPM`), and *Eight-Ball Overdrive* (`138 BPM`) — each with Verse + Chorus, drum fills, Overdrive mode (`<30% HP` / Round 3), live beat-sync pulse, auto-ducking behind character-pitched `luh-1.wav`–`luh-6.wav` clips, slow-mo KO pitch-drop, and iOS Safari Silent-switch unlock.
 
 ## Controls
 - **Mobile Landscape:** Left thumb 8-way virtual arcade stick + right thumb diamond buttons (`JAB`, `HEAVY`, `SPEC`, `PARRY`, and pulsing `SUPER!` at 100% Hype).
-- **Desktop (1P / Online):** `WASD` or `Arrows` + `J` (Jab), `K` (Heavy), `L` (Special), `U` / `Space` (Block / Tap-Parry), `I` (Super).
+- **Desktop (1P / Online):** `WASD` or `Arrows` (2×Tap or `Shift` to Dash) + `J` (3-Hit Jab), `K` (Heavy / `D+K` Lunge / `S+K` Sweep), `L` (Special), `E` (Throw), `Space` / `U` (Block & Tap-Parry), `I` (Super), `?` (Toggle Full Controls Modal).
 - **Local 2P Shared Keyboard:**
-  - **P1:** `WASD` + `F` (Jab), `G` (Heavy), `H` (Special), `T` (Block/Parry), `R` (Super)
-  - **P2:** `Arrows` + `J` (Jab), `K` (Heavy), `L` (Special), `U` (Block/Parry), `I` (Super)
+  - **P1:** `WASD` + `Q` (Dash), `E` (Throw), `F` (3-Hit Jab), `G` (Heavy), `H` (Special), `T` (Block/Parry), `R` (Super)
+  - **P2:** `Arrows` + `O` (Dash), `P` (Throw), `J` (3-Hit Jab), `K` (Heavy), `L` (Special), `U` (Block/Parry), `I` (Super)
 
 ## Quick Start
 

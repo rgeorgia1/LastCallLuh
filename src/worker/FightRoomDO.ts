@@ -22,6 +22,7 @@ function defaultSnapshot(code: string): RoomSnapshot {
   return {
     code,
     phase: 'lobby',
+    stageId: 'main-bar',
     connected: [false, false],
     fighters: ['jenkins', 'd-rock'],
     ready: [false, false],
@@ -200,6 +201,15 @@ export class FightRoomDO extends DurableObject<Env> {
       return;
     }
 
+    if (parsed.type === 'select_stage') {
+      if (snap.phase === 'lobby') {
+        snap.stageId = parsed.stageId;
+        this.saveState(snap);
+        this.broadcast({ type: 'room_update', room: snap });
+      }
+      return;
+    }
+
     if (parsed.type === 'set_ready') {
       if (snap.phase !== 'lobby') return;
       snap.ready[slot] = parsed.ready;
@@ -214,6 +224,7 @@ export class FightRoomDO extends DurableObject<Env> {
         this.broadcast({
           type: 'match_start',
           seed: snap.seed,
+          stageId: snap.stageId,
           fighters: snap.fighters,
           startDelayMs: 650,
         });
@@ -255,6 +266,7 @@ export class FightRoomDO extends DurableObject<Env> {
         this.broadcast({
           type: 'match_start',
           seed: snap.seed,
+          stageId: snap.stageId,
           fighters: snap.fighters,
           startDelayMs: 650,
         });

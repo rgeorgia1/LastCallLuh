@@ -1,5 +1,6 @@
 import {
   INPUT_BLOCK,
+  INPUT_DASH,
   INPUT_DOWN,
   INPUT_HEAVY,
   INPUT_LEFT,
@@ -7,6 +8,7 @@ import {
   INPUT_RIGHT,
   INPUT_SPECIAL,
   INPUT_SUPER,
+  INPUT_THROW,
   INPUT_UP,
 } from '../../shared/types';
 
@@ -83,6 +85,12 @@ export class KeyboardInput {
     if (this.pressed.has('KeyI') || this.pressed.has('KeyV') || this.pressed.has('KeyR')) {
       m |= INPUT_SUPER;
     }
+    if (this.pressed.has('ShiftLeft') || this.pressed.has('ShiftRight')) {
+      m |= INPUT_DASH;
+    }
+    if (this.pressed.has('KeyE')) {
+      m |= INPUT_THROW;
+    }
     return m;
   }
 
@@ -100,6 +108,8 @@ export class KeyboardInput {
     if (this.pressed.has('KeyH')) p1 |= INPUT_SPECIAL;
     if (this.pressed.has('KeyT')) p1 |= INPUT_BLOCK;
     if (this.pressed.has('KeyR')) p1 |= INPUT_SUPER;
+    if (this.pressed.has('KeyQ')) p1 |= INPUT_DASH;
+    if (this.pressed.has('KeyE')) p1 |= INPUT_THROW;
 
     let p2 = 0;
     if (this.pressed.has('ArrowLeft')) p2 |= INPUT_LEFT;
@@ -111,6 +121,8 @@ export class KeyboardInput {
     if (this.pressed.has('KeyL') || this.pressed.has('Numpad3')) p2 |= INPUT_SPECIAL;
     if (this.pressed.has('KeyU') || this.pressed.has('Numpad0')) p2 |= INPUT_BLOCK;
     if (this.pressed.has('KeyI') || this.pressed.has('NumpadEnter')) p2 |= INPUT_SUPER;
+    if (this.pressed.has('KeyO') || this.pressed.has('ShiftRight')) p2 |= INPUT_DASH;
+    if (this.pressed.has('KeyP')) p2 |= INPUT_THROW;
 
     return [p1, p2];
   }

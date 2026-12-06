@@ -3,6 +3,7 @@ import { getFighterDef } from './roster';
 import {
   FIXED_DT,
   INPUT_BLOCK,
+  INPUT_DASH,
   INPUT_DOWN,
   INPUT_HEAVY,
   INPUT_LEFT,
@@ -10,6 +11,7 @@ import {
   INPUT_RIGHT,
   INPUT_SPECIAL,
   INPUT_SUPER,
+  INPUT_THROW,
   INPUT_UP,
   ROUND_SECONDS,
   ROUNDS_TO_WIN,
@@ -23,6 +25,7 @@ import {
   type MoveKind,
   type PlayerSlot,
   type ProjectileState,
+  type StageId,
   type StepResult,
   type TickEvent,
 } from './types';
@@ -35,14 +38,23 @@ const KO_STAMPS = [
   'BARF OUT!',
 ] as const;
 
-const INTRO_TICKS = 75;
+const VS_SPLASH_TICKS = 66;
+const INTRO_TICKS = 66;
 const KO_SLOWMO_TICKS = 60;
 const ROUND_OVER_TICKS = 96;
 const PARRY_WINDOW_TICKS = 9;
 const WAKEUP_TICKS = 18;
 const KNOCKDOWN_TICKS = 34;
+const DASH_TICKS = 12;
+const BACKDASH_TICKS = 11;
+const SUPER_FREEZE_TICKS = 28; // Dramatic Guilty Gear cut-in freeze!
 
-function createFighter(slot: PlayerSlot, id: FighterId, suddenDeath: boolean, carryMeter = 0): FighterState {
+function createFighter(
+  slot: PlayerSlot,
+  id: FighterId,
+  suddenDeath: boolean,
+  carryMeter = 0,
+): FighterState {
   const def = getFighterDef(id);
   const maxHp = suddenDeath ? 260 : def.maxHp;
   return {
@@ -60,12 +72,17 @@ function createFighter(slot: PlayerSlot, id: FighterId, suddenDeath: boolean, ca
     actionTick: 0,
     move: null,
     moveHitApplied: false,
+    lightComboStep: 0,
+    lightComboWindow: 0,
     stunTicks: 0,
     invulnTicks: 0,
     parryWindowTicks: 0,
     prevMask: 0,
+    lastTapDir: 0,
+    tapTimer: 0,
     comboCount: 0,
     comboTimer: 0,
+    wallBounceUsed: false,
     dashCooldown: 0,
     specialCooldown: 0,
     slipTicks: 0,
@@ -78,12 +95,20 @@ function createFighter(slot: PlayerSlot, id: FighterId, suddenDeath: boolean, ca
   };
 }
 
-export function createMatchState(p1: FighterId, p2: FighterId, seed: number): MatchState {
+export function createMatchState(
+  p1: FighterId,
+  p2: FighterId,
+  seed: number,
+  stageId: StageId = 'main-bar',
+  skipVsSplash = false,
+): MatchState {
   return {
     tick: 0,
     rngState: normalizeSeed(seed),
-    phase: 'intro',
-    phaseTicks: INTRO_TICKS,
+    stageId,
+    stageDamage: { jukeboxHits: 0, rightPropHits: 0, bottlesBroken: 0 },
+    phase: skipVsSplash ? 'intro' : 'vs_splash',
+    phaseTicks: skipVsSplash ? INTRO_TICKS : VS_SPLASH_TICKS,
     round: 1,
     roundTimerTicks: ROUND_SECONDS * SIM_HZ,
     wins: [0, 0],
@@ -104,6 +129,8 @@ export function cloneMatchState(state: MatchState): MatchState {
   return {
     tick: state.tick,
     rngState: state.rngState,
+    stageId: state.stageId,
+    stageDamage: { ...state.stageDamage },
     phase: state.phase,
     phaseTicks: state.phaseTicks,
     round: state.round,
@@ -135,6 +162,8 @@ export function computeMatchChecksum(state: MatchState): number {
   mix(state.roundTimerTicks);
   mix(state.wins[0]);
   mix(state.wins[1]);
+  mix(state.stageDamage.jukeboxHits);
+  mix(state.stageDamage.bottlesBroken);
   for (let i = 0; i < 2; i++) {
     const f = state.fighters[i]!;
     mix(f.x * 10);
@@ -146,6 +175,7 @@ export function computeMatchChecksum(state: MatchState): number {
     mix(f.actionTick);
     mix(f.stunTicks);
     mix(f.facing);
+    mix(f.lightComboStep);
   }
   mix(state.projectiles.length);
   for (const p of state.projectiles) {
@@ -167,6 +197,7 @@ function resetForNextRound(state: MatchState, suddenDeath: boolean): void {
     createFighter(1, p2.id, suddenDeath, p2Carry),
   ];
   state.projectiles = [];
+  state.stageDamage = { jukeboxHits: 0, rightPropHits: 0, bottlesBroken: 0 };
   state.phase = 'intro';
   state.phaseTicks = INTRO_TICKS;
   state.roundTimerTicks = ROUND_SECONDS * SIM_HZ;
@@ -212,6 +243,10 @@ function isHoldingBack(f: FighterState, mask: number): boolean {
   return f.facing === 1 ? (mask & INPUT_LEFT) !== 0 : (mask & INPUT_RIGHT) !== 0;
 }
 
+function isHoldingForward(f: FighterState, mask: number): boolean {
+  return f.facing === 1 ? (mask & INPUT_RIGHT) !== 0 : (mask & INPUT_LEFT) !== 0;
+}
+
 function isFighterBlockingAttack(
   defender: FighterState,
   defenderMask: number,
@@ -231,8 +266,6 @@ function isFighterBlockingAttack(
   const holdingBack = isHoldingBack(defender, defenderMask);
   if (!holdingBlock && !holdingBack) return false;
   if (holdingBlock) {
-    // Dedicated block button guards mids, highs, and lows cleanly (great for mobile);
-    // overheads still beat crouching block unless standing.
     const crouching = (defenderMask & INPUT_DOWN) !== 0;
     if (overhead && crouching) return false;
     return true;
@@ -464,6 +497,8 @@ function applyDamageHit(
     heavy: boolean;
     superMove: boolean;
     zap: boolean;
+    unblockableThrow?: boolean;
+    comboStep?: 0 | 1 | 2;
     impactX: number;
     impactY: number;
     pushDir: 1 | -1;
@@ -471,66 +506,66 @@ function applyDamageHit(
 ): void {
   if (defender.invulnTicks > 0 || defender.action === 'ko') return;
 
-  // Check crisp Tap-Parry first!
-  if (defender.parryWindowTicks > 0 && defender.y <= 4) {
-    defender.action = 'parrySuccess';
-    defender.actionTick = 0;
-    defender.stunTicks = 6;
-    defender.invulnTicks = 12;
-    defender.parryWindowTicks = 0;
-    defender.meter = Math.min(100, defender.meter + 16);
-    defender.hitFlash = 0.85;
-    state.hitstopTicks = Math.max(state.hitstopTicks, 8);
-    // Briefly stagger melee attacker if close
-    if (Math.abs(attacker.x - defender.x) < 165 && attacker.action === 'attack') {
-      attacker.stunTicks = 16;
-      attacker.action = 'hitstun';
-      attacker.actionTick = 0;
-      attacker.move = null;
-      attacker.vx = -params.pushDir * 160;
+  // Unblockable close-range Barroom Collar Throw bypasses block & parry!
+  if (!params.unblockableThrow) {
+    if (defender.parryWindowTicks > 0 && defender.y <= 4) {
+      defender.action = 'parrySuccess';
+      defender.actionTick = 0;
+      defender.stunTicks = 6;
+      defender.invulnTicks = 12;
+      defender.parryWindowTicks = 0;
+      defender.meter = Math.min(100, defender.meter + 16);
+      defender.hitFlash = 0.85;
+      state.hitstopTicks = Math.max(state.hitstopTicks, 8);
+      if (Math.abs(attacker.x - defender.x) < 165 && attacker.action === 'attack') {
+        attacker.stunTicks = 16;
+        attacker.action = 'hitstun';
+        attacker.actionTick = 0;
+        attacker.move = null;
+        attacker.vx = -params.pushDir * 160;
+      }
+      events.push({
+        type: 'parry',
+        tick: state.tick,
+        defender: defender.slot,
+        x: params.impactX,
+        y: params.impactY,
+      });
+      return;
     }
-    events.push({
-      type: 'parry',
-      tick: state.tick,
-      defender: defender.slot,
-      x: params.impactX,
-      y: params.impactY,
-    });
-    return;
+
+    if (isFighterBlockingAttack(defender, defenderMask, params.low, params.overhead)) {
+      const chip = defender.hp > params.chipDamage ? params.chipDamage : 0;
+      defender.hp = Math.max(1, defender.hp - chip);
+      defender.action = 'block';
+      defender.actionTick = 0;
+      defender.stunTicks = params.blockstun;
+      defender.vx = params.pushDir * params.knockbackX * 0.52;
+      defender.meter = Math.min(100, defender.meter + 6);
+      attacker.meter = Math.min(100, attacker.meter + Math.floor(params.meterGain * 0.5));
+      state.hitstopTicks = Math.max(state.hitstopTicks, Math.max(2, params.hitstop - 2));
+      events.push({
+        type: 'block',
+        tick: state.tick,
+        defender: defender.slot,
+        x: params.impactX,
+        y: params.impactY,
+        chip,
+      });
+      return;
+    }
   }
 
-  // Check block
-  if (isFighterBlockingAttack(defender, defenderMask, params.low, params.overhead)) {
-    const chip = defender.hp > params.chipDamage ? params.chipDamage : 0;
-    defender.hp = Math.max(1, defender.hp - chip);
-    defender.action = 'block';
-    defender.actionTick = 0;
-    defender.stunTicks = params.blockstun;
-    defender.vx = params.pushDir * params.knockbackX * 0.52;
-    defender.meter = Math.min(100, defender.meter + 6);
-    attacker.meter = Math.min(100, attacker.meter + Math.floor(params.meterGain * 0.5));
-    state.hitstopTicks = Math.max(state.hitstopTicks, Math.max(2, params.hitstop - 2));
-    events.push({
-      type: 'block',
-      tick: state.tick,
-      defender: defender.slot,
-      x: params.impactX,
-      y: params.impactY,
-      chip,
-    });
-    return;
-  }
-
-  // Check armored startup (e.g., DoinSumfn Heavy / Special)
   const defMove = defender.move ? getFighterDef(defender.id).moves[defender.move] : null;
   const hasArmor =
     !params.superMove &&
+    !params.unblockableThrow &&
     defender.action === 'attack' &&
     defMove !== null &&
     defMove.armorStartup &&
     defender.actionTick < defMove.startup;
 
-  const isCounter = defender.action === 'attack' && !hasArmor;
+  const isCounter = !params.unblockableThrow && defender.action === 'attack' && !hasArmor;
   const comboScale = Math.max(0.55, 1 - defender.comboCount * 0.1);
   const rawDamage = params.damage * (isCounter ? 1.15 : 1) * comboScale;
   const finalDamage = Math.max(12, Math.round(rawDamage));
@@ -544,13 +579,24 @@ function applyDamageHit(
     defender.zapTicks = 36;
   }
 
+  // Heavy / Super hits can shatter back-bar bottles for living-bar destruction!
+  if ((params.heavy || params.superMove) && state.stageDamage.bottlesBroken < 8) {
+    state.stageDamage.bottlesBroken++;
+    events.push({
+      type: 'bottle_shatter',
+      tick: state.tick,
+      x: 310 + state.stageDamage.bottlesBroken * 44,
+      y: 235,
+    });
+  }
+
   if (hasArmor && defender.hp > 0) {
     defender.squashX = 0.86;
     defender.squashY = 1.14;
     state.hitstopTicks = Math.max(state.hitstopTicks, 4);
   } else {
     defender.comboCount += 1;
-    defender.comboTimer = 54;
+    defender.comboTimer = 56;
     defender.move = null;
     defender.vx = params.pushDir * params.knockbackX;
     if (params.knockbackY > 0 || defender.y > 0) {
@@ -582,6 +628,17 @@ function applyDamageHit(
     );
   }
 
+  if (params.unblockableThrow) {
+    events.push({
+      type: 'throw',
+      tick: state.tick,
+      attacker: attacker.slot,
+      defender: defender.slot,
+      x: params.impactX,
+      y: params.impactY,
+    });
+  }
+
   events.push({
     type: 'hit',
     tick: state.tick,
@@ -594,6 +651,33 @@ function applyDamageHit(
     superMove: params.superMove,
     counter: isCounter,
     zap: params.zap,
+    comboStep: params.comboStep ?? 0,
+  });
+}
+
+function startDash(
+  state: MatchState,
+  events: TickEvent[],
+  fighter: FighterState,
+  forward: boolean,
+): void {
+  const def = getFighterDef(fighter.id);
+  const dir = forward ? fighter.facing : (-fighter.facing as 1 | -1);
+  fighter.action = forward ? 'dash' : 'backdash';
+  fighter.actionTick = 0;
+  fighter.vx = dir * def.dashSpeed * (forward ? 1.05 : 0.92);
+  fighter.dashCooldown = 22;
+  if (!forward) {
+    fighter.invulnTicks = Math.max(fighter.invulnTicks, 6);
+  }
+  fighter.squashX = 1.18;
+  fighter.squashY = 0.86;
+  events.push({
+    type: 'dash',
+    tick: state.tick,
+    slot: fighter.slot,
+    x: fighter.x,
+    backdash: !forward,
   });
 }
 
@@ -609,6 +693,18 @@ function startMove(
   fighter.actionTick = 0;
   fighter.move = moveKind;
   fighter.moveHitApplied = false;
+
+  if (moveKind === 'light') {
+    if (fighter.lightComboWindow > 0) {
+      fighter.lightComboStep = ((fighter.lightComboStep + 1) % 3) as 0 | 1 | 2;
+    } else {
+      fighter.lightComboStep = 0;
+    }
+    fighter.lightComboWindow = 28;
+  } else {
+    fighter.lightComboStep = 0;
+    fighter.lightComboWindow = 0;
+  }
 
   if (move.meterCost > 0) {
     fighter.meter = Math.max(0, fighter.meter - move.meterCost);
@@ -636,7 +732,7 @@ function startMove(
       y: fighter.y + 84,
     });
   } else if (moveKind === 'super') {
-    state.superFreezeTicks = 18;
+    state.superFreezeTicks = SUPER_FREEZE_TICKS;
     state.superFreezeSlot = fighter.slot;
     fighter.hitFlash = 0.7;
     events.push({
@@ -676,6 +772,11 @@ function stepFighterControl(
   if (fighter.slipTicks > 0) fighter.slipTicks--;
   if (fighter.zapTicks > 0) fighter.zapTicks--;
   if (fighter.koVomitTicks > 0) fighter.koVomitTicks--;
+  if (fighter.lightComboWindow > 0) fighter.lightComboWindow--;
+  if (fighter.tapTimer > 0) {
+    fighter.tapTimer--;
+    if (fighter.tapTimer === 0) fighter.lastTapDir = 0;
+  }
   if (fighter.hitFlash > 0) fighter.hitFlash = Math.max(0, fighter.hitFlash - 0.1);
   if (fighter.action !== 'ko' && fighter.sickMix > 0) {
     fighter.sickMix = Math.max(0, fighter.sickMix - 0.025);
@@ -685,7 +786,10 @@ function stepFighterControl(
 
   if (fighter.comboTimer > 0) {
     fighter.comboTimer--;
-    if (fighter.comboTimer === 0) fighter.comboCount = 0;
+    if (fighter.comboTimer === 0) {
+      fighter.comboCount = 0;
+      fighter.wallBounceUsed = false;
+    }
   }
 
   // Fresh BLOCK tap opens the 150ms Tap-Parry window
@@ -735,6 +839,31 @@ function stepFighterControl(
     return;
   }
 
+  // Active Dash / Backdash (forward dash can cancel into attack!)
+  if (fighter.action === 'dash' || fighter.action === 'backdash') {
+    const dur = fighter.action === 'dash' ? DASH_TICKS : BACKDASH_TICKS;
+    if (fighter.action === 'dash' && fighter.actionTick >= 4) {
+      if ((pressed & INPUT_LIGHT) !== 0) {
+        startMove(state, events, fighter, 'light');
+        return;
+      }
+      if ((pressed & INPUT_HEAVY) !== 0) {
+        startMove(state, events, fighter, 'forwardHeavy');
+        return;
+      }
+      if ((pressed & INPUT_SPECIAL) !== 0 && fighter.specialCooldown === 0) {
+        startMove(state, events, fighter, 'special');
+        return;
+      }
+    }
+    if (fighter.actionTick >= dur) {
+      fighter.action = 'idle';
+      fighter.actionTick = 0;
+      fighter.vx *= 0.45;
+    }
+    return;
+  }
+
   if (fighter.action === 'block') {
     if (fighter.stunTicks > 0) {
       fighter.stunTicks--;
@@ -749,19 +878,17 @@ function stepFighterControl(
     }
   }
 
-  // Handle ongoing attack & cancel windows
+  // Handle ongoing attack & cancel windows (including 3-hit Light target combo!)
   if (fighter.action === 'attack' && fighter.move) {
     const moveData = def.moves[fighter.move];
     const total = moveData.startup + moveData.active + moveData.recovery;
 
-    // Trigger projectile spawn exactly on first active frame
     if (fighter.actionTick === moveData.startup) {
       if (fighter.move === 'special' || fighter.move === 'super') {
         spawnSignatureProjectile(state, fighter, fighter.move);
       }
     }
 
-    // Light -> Heavy / Special / Super hit-cancel for snappy combos
     if (
       fighter.moveHitApplied &&
       (fighter.move === 'light' || fighter.move === 'crouchLight') &&
@@ -780,7 +907,23 @@ function stepFighterControl(
         return;
       }
       if ((pressed & INPUT_HEAVY) !== 0) {
-        startMove(state, events, fighter, (mask & INPUT_DOWN) !== 0 ? 'sweep' : 'heavy');
+        const hk: MoveKind =
+          (mask & INPUT_DOWN) !== 0
+            ? 'sweep'
+            : isHoldingForward(fighter, mask)
+              ? 'forwardHeavy'
+              : 'heavy';
+        startMove(state, events, fighter, hk);
+        return;
+      }
+      // 3-hit light auto-combo chain (Jab -> Cross Hook -> Uppercut Finisher!)
+      if (
+        fighter.move === 'light' &&
+        fighter.lightComboStep < 2 &&
+        (pressed & INPUT_LIGHT) !== 0 &&
+        fighter.actionTick >= moveData.startup + 2
+      ) {
+        startMove(state, events, fighter, 'light');
         return;
       }
     }
@@ -800,7 +943,38 @@ function stepFighterControl(
     else if (opponent.x < fighter.x - 2) fighter.facing = -1;
   }
 
-  // Attack inputs
+  // Double-tap Left/Right or Shift Dash trigger
+  if (fighter.y <= 0 && fighter.dashCooldown === 0) {
+    const tapLeft = (pressed & INPUT_LEFT) !== 0;
+    const tapRight = (pressed & INPUT_RIGHT) !== 0;
+    if (tapLeft) {
+      if (fighter.lastTapDir === -1 && fighter.tapTimer > 0) {
+        fighter.lastTapDir = 0;
+        fighter.tapTimer = 0;
+        startDash(state, events, fighter, fighter.facing === -1);
+        return;
+      }
+      fighter.lastTapDir = -1;
+      fighter.tapTimer = 13;
+    } else if (tapRight) {
+      if (fighter.lastTapDir === 1 && fighter.tapTimer > 0) {
+        fighter.lastTapDir = 0;
+        fighter.tapTimer = 0;
+        startDash(state, events, fighter, fighter.facing === 1);
+        return;
+      }
+      fighter.lastTapDir = 1;
+      fighter.tapTimer = 13;
+    }
+
+    if ((pressed & INPUT_DASH) !== 0) {
+      const forward = !isHoldingBack(fighter, mask);
+      startDash(state, events, fighter, forward);
+      return;
+    }
+  }
+
+  // Super
   const wantSuper =
     fighter.meter >= 100 &&
     fighter.y <= 0 &&
@@ -813,6 +987,16 @@ function stepFighterControl(
     return;
   }
 
+  // Barroom Collar Throw (E key OR Light+Block chord!)
+  const wantThrow =
+    fighter.y <= 0 &&
+    ((pressed & INPUT_THROW) !== 0 ||
+      ((pressed & INPUT_LIGHT) !== 0 && (mask & INPUT_BLOCK) !== 0));
+  if (wantThrow) {
+    startMove(state, events, fighter, 'throw');
+    return;
+  }
+
   if ((pressed & INPUT_SPECIAL) !== 0 && fighter.y <= 0 && fighter.specialCooldown === 0) {
     startMove(state, events, fighter, 'special');
     return;
@@ -820,7 +1004,13 @@ function stepFighterControl(
 
   if ((pressed & INPUT_HEAVY) !== 0) {
     const kind: MoveKind =
-      fighter.y > 0 ? 'airHeavy' : (mask & INPUT_DOWN) !== 0 ? 'sweep' : 'heavy';
+      fighter.y > 0
+        ? 'airHeavy'
+        : (mask & INPUT_DOWN) !== 0
+          ? 'sweep'
+          : isHoldingForward(fighter, mask)
+            ? 'forwardHeavy'
+            : 'heavy';
     startMove(state, events, fighter, kind);
     return;
   }
@@ -832,20 +1022,17 @@ function stepFighterControl(
     return;
   }
 
-  // Air state
   if (fighter.y > 0) {
     fighter.action = 'jump';
     return;
   }
 
-  // Hold dedicated block
   if ((mask & INPUT_BLOCK) !== 0) {
     fighter.action = 'block';
     fighter.vx *= 0.72;
     return;
   }
 
-  // Jump
   if ((mask & INPUT_UP) !== 0) {
     fighter.vy = def.jumpVel;
     const moveDir = ((mask & INPUT_RIGHT) !== 0 ? 1 : 0) - ((mask & INPUT_LEFT) !== 0 ? 1 : 0);
@@ -858,14 +1045,12 @@ function stepFighterControl(
     return;
   }
 
-  // Crouch
   if ((mask & INPUT_DOWN) !== 0) {
     fighter.action = 'crouch';
     fighter.vx *= 0.74;
     return;
   }
 
-  // Walk
   const moveDir = ((mask & INPUT_RIGHT) !== 0 ? 1 : 0) - ((mask & INPUT_LEFT) !== 0 ? 1 : 0);
   if (moveDir !== 0) {
     const slipScale = fighter.slipTicks > 0 ? 0.58 : 1;
@@ -901,7 +1086,6 @@ function stepFighterPhysics(
       fighter.squashX = 1.2;
       fighter.squashY = 0.82;
       events.push({ type: 'land', tick: state.tick, slot: fighter.slot, x: fighter.x });
-      // Air attack cancels cleanly on landing
       if (fighter.action === 'attack' && (fighter.move === 'airLight' || fighter.move === 'airHeavy')) {
         fighter.action = 'idle';
         fighter.move = null;
@@ -912,7 +1096,12 @@ function stepFighterPhysics(
       }
     }
     fighter.vy = 0;
-    if (fighter.action !== 'walk' && fighter.action !== 'attack') {
+    if (
+      fighter.action !== 'walk' &&
+      fighter.action !== 'attack' &&
+      fighter.action !== 'dash' &&
+      fighter.action !== 'backdash'
+    ) {
       fighter.vx *= fighter.slipTicks > 0 ? 0.93 : 0.82;
       if (Math.abs(fighter.vx) < 4) fighter.vx = 0;
     } else if (fighter.action === 'attack') {
@@ -920,12 +1109,60 @@ function stepFighterPhysics(
     }
   }
 
+  // Corner Wall-Bounce & Breakable Jukebox / Keg Smash!
+  const canWallBounce =
+    !fighter.wallBounceUsed &&
+    (fighter.action === 'hitstun' || fighter.action === 'knockdown');
+
   if (fighter.x < STAGE_LEFT) {
     fighter.x = STAGE_LEFT;
-    if (fighter.vx < 0) fighter.vx = 0;
+    if (canWallBounce && fighter.vx <= -310) {
+      fighter.wallBounceUsed = true;
+      fighter.vx = Math.abs(fighter.vx) * 0.58;
+      fighter.vy = Math.max(fighter.vy, 340);
+      fighter.stunTicks = Math.max(fighter.stunTicks, 28);
+      fighter.action = 'hitstun';
+      state.hitstopTicks = Math.max(state.hitstopTicks, 7);
+      state.stageDamage.jukeboxHits++;
+      events.push({
+        type: 'wall_bounce',
+        tick: state.tick,
+        victim: fighter.slot,
+        side: 'left',
+        x: STAGE_LEFT + 10,
+        y: Math.max(48, fighter.y + 64),
+      });
+      events.push({
+        type: 'jukebox_smash',
+        tick: state.tick,
+        hits: state.stageDamage.jukeboxHits,
+        x: STAGE_LEFT + 10,
+        y: 110,
+      });
+    } else if (fighter.vx < 0) {
+      fighter.vx = 0;
+    }
   } else if (fighter.x > STAGE_RIGHT) {
     fighter.x = STAGE_RIGHT;
-    if (fighter.vx > 0) fighter.vx = 0;
+    if (canWallBounce && fighter.vx >= 310) {
+      fighter.wallBounceUsed = true;
+      fighter.vx = -Math.abs(fighter.vx) * 0.58;
+      fighter.vy = Math.max(fighter.vy, 340);
+      fighter.stunTicks = Math.max(fighter.stunTicks, 28);
+      fighter.action = 'hitstun';
+      state.hitstopTicks = Math.max(state.hitstopTicks, 7);
+      state.stageDamage.rightPropHits++;
+      events.push({
+        type: 'wall_bounce',
+        tick: state.tick,
+        victim: fighter.slot,
+        side: 'right',
+        x: STAGE_RIGHT - 10,
+        y: Math.max(48, fighter.y + 64),
+      });
+    } else if (fighter.vx > 0) {
+      fighter.vx = 0;
+    }
   }
 }
 
@@ -952,7 +1189,6 @@ function resolveMeleeAttacks(
     const defender = state.fighters[1 - i]!;
     if (attacker.action !== 'attack' || !attacker.move || attacker.moveHitApplied) continue;
 
-    // Pure projectile specials/supers deal damage via their spawned projectile
     if (
       (attacker.move === 'special' &&
         (attacker.id === 'jenkins' || attacker.id === 'd-rock' || attacker.id === 'ape')) ||
@@ -970,25 +1206,39 @@ function resolveMeleeAttacks(
       continue;
     }
 
+    // Throws only grab grounded foes
+    if (move.kind === 'throw' && defender.y > 12) continue;
+
     const hit = getMoveHitbox(attacker, move);
     const hurt = getHurtbox(defender);
     if (rectsOverlap(hit.x, hit.y, hit.w, hit.h, hurt.x, hurt.y, hurt.w, hurt.h)) {
       attacker.moveHitApplied = true;
+      const isStep3Finisher = move.kind === 'light' && attacker.lightComboStep === 2;
+      const dmgBoost = move.kind === 'light' ? 1 + attacker.lightComboStep * 0.14 : 1;
       applyDamageHit(state, events, attacker, defender, masks[1 - i]!, {
-        damage: move.damage,
+        damage: Math.round(move.damage * dmgBoost),
         chipDamage: move.chipDamage,
-        knockbackX: move.knockbackX,
-        knockbackY: move.knockbackY,
-        hitstun: move.hitstun,
+        knockbackX: isStep3Finisher ? move.knockbackX * 1.55 : move.knockbackX,
+        knockbackY: isStep3Finisher ? 260 : move.knockbackY,
+        hitstun: isStep3Finisher ? move.hitstun + 8 : move.hitstun,
         blockstun: move.blockstun,
-        hitstop: move.hitstop,
+        hitstop: isStep3Finisher ? 6 : move.hitstop,
         knockdown: move.knockdown,
         low: move.low,
         overhead: move.overhead,
         meterGain: move.meterGain,
-        heavy: move.kind === 'heavy' || move.kind === 'sweep' || move.kind === 'airHeavy' || move.kind === 'special',
+        heavy:
+          isStep3Finisher ||
+          move.kind === 'heavy' ||
+          move.kind === 'forwardHeavy' ||
+          move.kind === 'sweep' ||
+          move.kind === 'airHeavy' ||
+          move.kind === 'special' ||
+          move.kind === 'throw',
         superMove: move.kind === 'super',
         zap: false,
+        unblockableThrow: move.kind === 'throw',
+        comboStep: move.kind === 'light' ? attacker.lightComboStep : 0,
         impactX: (attacker.x + defender.x) * 0.5,
         impactY: hit.y + hit.h * 0.5,
         pushDir: attacker.facing,
@@ -1016,13 +1266,12 @@ function stepProjectiles(
       if (!p.returning && p.life === 32) {
         p.returning = true;
         p.vx = -p.vx * 1.05;
-        p.hitMask = 0; // Can smack the opponent from behind on return!
+        p.hitMask = 0;
       }
     } else if (p.kind === 'bottle') {
       p.vy -= 1050 * FIXED_DT;
       p.rotation += p.facing * 0.28;
       if (p.y <= 0) {
-        // Shatters into sticky glowing puddle hazard!
         events.push({ type: 'bottle_shatter', tick: state.tick, x: p.x, y: 6 });
         next.push({
           id: state.nextProjectileId++,
@@ -1054,9 +1303,7 @@ function stepProjectiles(
     } else if (p.kind === 'vomit') {
       p.vy -= 920 * FIXED_DT;
       p.rotation += p.facing * 0.16;
-      if (p.y <= 0) {
-        continue;
-      }
+      if (p.y <= 0) continue;
     } else if (p.kind === 'keg') {
       p.vy -= 1280 * FIXED_DT;
       p.rotation += p.facing * 0.22;
@@ -1073,7 +1320,6 @@ function stepProjectiles(
 
     if (p.x < STAGE_LEFT - 140 || p.x > STAGE_RIGHT + 140) continue;
 
-    // Check collision against opponent
     const targetSlot: PlayerSlot = p.owner === 0 ? 1 : 0;
     const defender = state.fighters[targetSlot];
     const attacker = state.fighters[p.owner];
@@ -1084,9 +1330,7 @@ function stepProjectiles(
 
     if (rectsOverlap(px, py, p.width, p.height, hurt.x, hurt.y, hurt.w, hurt.h)) {
       if (p.kind === 'puddle') {
-        if (defender.y <= 2) {
-          defender.slipTicks = 18;
-        }
+        if (defender.y <= 2) defender.slipTicks = 18;
         next.push(p);
         continue;
       }
@@ -1118,9 +1362,7 @@ function stepProjectiles(
           events.push({ type: 'bottle_shatter', tick: state.tick, x: p.x, y: p.y });
           continue;
         }
-        if (p.kind === 'vomit' || p.kind === 'keg') {
-          continue;
-        }
+        if (p.kind === 'vomit' || p.kind === 'keg') continue;
       }
     }
 
@@ -1166,8 +1408,18 @@ export function stepMatchTick(
     return { events };
   }
 
+  if (state.phase === 'vs_splash') {
+    state.fighters[0].actionTick++;
+    state.fighters[1].actionTick++;
+    state.phaseTicks--;
+    if (state.phaseTicks <= 0) {
+      state.phase = 'intro';
+      state.phaseTicks = INTRO_TICKS;
+    }
+    return { events };
+  }
+
   if (state.phase === 'intro') {
-    // Keep idle breathing & auto-facing during intro
     state.fighters[0].action = 'idle';
     state.fighters[1].action = 'idle';
     state.fighters[0].actionTick++;
@@ -1187,7 +1439,6 @@ export function stepMatchTick(
 
   if (state.phase === 'ko_slowmo') {
     state.phaseTicks--;
-    // Advance physics at 1/3 speed for dramatic comedic vomit-tumble slow-mo
     if (state.phaseTicks % 3 === 0) {
       stepFighterPhysics(state, events, state.fighters[0]);
       stepFighterPhysics(state, events, state.fighters[1]);
@@ -1266,12 +1517,10 @@ export function stepMatchTick(
   resolveMeleeAttacks(state, events, masks);
   stepProjectiles(state, events, masks);
 
-  // Check KO or time-up
   const f0 = state.fighters[0];
   const f1 = state.fighters[1];
   if (f0.hp <= 0 || f1.hp <= 0) {
-    const winner: PlayerSlot | null =
-      f0.hp > 0 ? 0 : f1.hp > 0 ? 1 : null;
+    const winner: PlayerSlot | null = f0.hp > 0 ? 0 : f1.hp > 0 ? 1 : null;
     const loser: PlayerSlot | null =
       f0.hp <= 0 && f1.hp > 0 ? 0 : f1.hp <= 0 && f0.hp > 0 ? 1 : 0;
     triggerRoundEnd(state, events, winner, loser);

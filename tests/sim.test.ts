@@ -3,17 +3,20 @@ import { computeMatchChecksum, createMatchState, stepMatchTick } from '../src/sh
 import { FIGHTER_ROSTER } from '../src/shared/roster';
 import {
   INPUT_BLOCK,
+  INPUT_DASH,
   INPUT_HEAVY,
   INPUT_LEFT,
   INPUT_LIGHT,
   INPUT_RIGHT,
   INPUT_SPECIAL,
   INPUT_SUPER,
+  INPUT_THROW,
+  STAGE_LEFT,
   type FighterId,
 } from '../src/shared/types';
 
 function advancePastIntro(p1: FighterId, p2: FighterId, seed = 42) {
-  const state = createMatchState(p1, p2, seed);
+  const state = createMatchState(p1, p2, seed, 'main-bar', true);
   for (let i = 0; i < 80; i++) {
     stepMatchTick(state, 0, 0);
   }
@@ -114,5 +117,39 @@ describe('Deterministic 60Hz FightSimulation', () => {
     expect(state.fighters[1].sickMix).toBe(1);
     expect(state.wins[0]).toBe(1);
     expect(state.phase).toBe('round_over');
+  });
+
+  it('supports Dash, unblockable Barroom Collar Throw, and Corner Wall-Bounce + Jukebox Smash', () => {
+    const state = advancePastIntro('jenkins', 'doinsumfn', 321);
+    // 1. Forward Dash via INPUT_DASH
+    let dashEvent = false;
+    for (let i = 0; i < 6; i++) {
+      const res = stepMatchTick(state, i === 0 ? INPUT_DASH : 0, 0);
+      if (res.events.some((e) => e.type === 'dash')) dashEvent = true;
+    }
+    expect(dashEvent).toBe(true);
+
+    // 2. Throw beats a holding-BLOCK opponent and triggers left corner Wall-Bounce + Jukebox Smash!
+    for (let i = 0; i < 25; i++) stepMatchTick(state, 0, 0);
+    state.fighters[0].x = STAGE_LEFT + 95;
+    state.fighters[1].x = STAGE_LEFT + 30;
+    state.fighters[0].facing = -1;
+    state.fighters[1].facing = 1;
+    const hpBefore = state.fighters[1].hp;
+
+    let throwEvent = false;
+    let wallBounce = false;
+    let jukeboxSmash = false;
+    for (let i = 0; i < 40; i++) {
+      const res = stepMatchTick(state, i === 0 ? INPUT_THROW : 0, INPUT_BLOCK);
+      if (res.events.some((e) => e.type === 'throw')) throwEvent = true;
+      if (res.events.some((e) => e.type === 'wall_bounce')) wallBounce = true;
+      if (res.events.some((e) => e.type === 'jukebox_smash')) jukeboxSmash = true;
+    }
+    expect(throwEvent).toBe(true);
+    expect(wallBounce).toBe(true);
+    expect(jukeboxSmash).toBe(true);
+    expect(state.fighters[1].hp).toBeLessThan(hpBefore);
+    expect(state.stageDamage.jukeboxHits).toBeGreaterThanOrEqual(1);
   });
 });

@@ -1,4 +1,5 @@
 import { getFighterDef } from '../../shared/roster';
+import { getStageDef } from '../../shared/stages';
 import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
@@ -9,7 +10,8 @@ import {
 } from '../../shared/types';
 import { AtlasBaker, type SpriteKey } from './AtlasBaker';
 import type { Camera25D } from './Camera25D';
-import { buildFighterRigQuads } from './FighterRig';
+import { buildFighterRigQuads, type RigDrawCommand } from './FighterRig';
+import { GhostTrailSystem } from './GhostTrailSystem';
 import type { ParticleSystem } from './ParticleSystem';
 import {
   BLOOM_BLUR_FRAG,
@@ -20,7 +22,9 @@ import {
   LIT_25D_VERT,
   POST_FRAG,
   SMOKE_FOG_FRAG,
+  STAGE_BG_FRAG,
 } from './shaders';
+import { StageTextureStore } from './StageTextureStore';
 
 export type FxQuality = 'high' | 'lite';
 
@@ -31,28 +35,31 @@ interface FramebufferTarget {
   height: number;
 }
 
-const FLOATS_PER_VERTEX = 14; // pos(2) uv(2) color(4) fx(4) normalFlip(2)
-const MAX_QUADS = 768;
+const FLOATS_PER_VERTEX = 14;
+const MAX_QUADS = 1024;
 
 /**
- * High-performance WebGL2 2.5D Renderer for Last Call Luh:
- * - True perspective 3D dive-bar floor with rippled wet puddle reflections
- * - Normal-mapped multi-point-light sprite batching (up to 6 live colored lights)
- * - Volumetric scrolling smoke & overhead neon light cones
- * - Half-res GPU neon bloom + radial shockwaves + chromatic aberration
- * Automatically falls back to Canvas2D if WebGL2 is unavailable.
+ * Last Call Luh v2 WebGL2 2.5D Arcade Renderer:
+ * - Illustrated comic-arcade stage backdrops with auto-baked normal maps & beat-synced lighting
+ * - Beat-bouncing bar crowd silhouettes & smashable corner Jukebox cracks
+ * - True perspective 3D stage floor with stage-specific palettes & rippled wet puddle reflections
+ * - Connected 2-bone comic-inked fighter rigs + neon afterimage ghost trails
+ * - Volumetric smoke & neon light cones, half-res GPU bloom, shockwaves & chromatic aberration
  */
 export class WebGL25DRenderer {
   public readonly atlas: AtlasBaker;
+  public readonly ghosts = new GhostTrailSystem();
   public readonly isWebGL: boolean;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly gl: WebGL2RenderingContext | null;
   private readonly ctx2d: CanvasRenderingContext2D | null;
+  private readonly stages: StageTextureStore;
   private quality: FxQuality = 'high';
   private uploadedAtlasVersion = 0;
+  private crowdHype = 0;
 
-  // WebGL programs
+  private stageBgProg: WebGLProgram | null = null;
   private litProg: WebGLProgram | null = null;
   private floorProg: WebGLProgram | null = null;
   private smokeProg: WebGLProgram | null = null;
@@ -60,20 +67,17 @@ export class WebGL25DRenderer {
   private bloomBlurProg: WebGLProgram | null = null;
   private postProg: WebGLProgram | null = null;
 
-  // Geometry & textures
   private quadVao: WebGLVertexArrayObject | null = null;
   private quadVbo: WebGLBuffer | null = null;
   private emptyVao: WebGLVertexArrayObject | null = null;
   private diffuseTex: WebGLTexture | null = null;
   private normalTex: WebGLTexture | null = null;
 
-  // Render targets
   private sceneFbo: FramebufferTarget | null = null;
   private reflectFbo: FramebufferTarget | null = null;
   private bloomA: FramebufferTarget | null = null;
   private bloomB: FramebufferTarget | null = null;
 
-  // Pre-allocated zero-GC quad vertex batch
   private readonly vertexData = new Float32Array(MAX_QUADS * 6 * FLOATS_PER_VERTEX);
   private quadCount = 0;
   private readonly lightPosData = new Float32Array(6 * 3);
@@ -82,9 +86,7 @@ export class WebGL25DRenderer {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.atlas = new AtlasBaker(() => {
-      // Marked dirty; re-uploaded cleanly on next render frame
-    });
+    this.atlas = new AtlasBaker();
 
     const gl = canvas.getContext('webgl2', {
       alpha: false,
@@ -99,11 +101,13 @@ export class WebGL25DRenderer {
       this.gl = gl;
       this.ctx2d = null;
       this.isWebGL = true;
+      this.stages = new StageTextureStore(gl);
       this.initGL(gl);
     } else {
       this.gl = null;
       this.ctx2d = canvas.getContext('2d');
       this.isWebGL = false;
+      this.stages = new StageTextureStore(null);
     }
   }
 
@@ -113,6 +117,16 @@ export class WebGL25DRenderer {
 
   public getQuality(): FxQuality {
     return this.quality;
+  }
+
+  public triggerCrowdHype(amount = 1): void {
+    this.crowdHype = Math.min(1.5, Math.max(this.crowdHype, amount));
+  }
+
+  public spawnFighterGhost(f: FighterState, time: number): void {
+    const def = getFighterDef(f.id);
+    const cmds = buildFighterRigQuads(f, time, this.atlas.getHeadKey(f.id));
+    this.ghosts.spawn(cmds, def.palette.rimRgb, 0.24);
   }
 
   public resize(cssW: number, cssH: number, dpr: number): void {
@@ -158,6 +172,7 @@ export class WebGL25DRenderer {
   }
 
   private initGL(gl: WebGL2RenderingContext): void {
+    this.stageBgProg = this.linkProgram(gl, FULLSCREEN_VERT, STAGE_BG_FRAG);
     this.litProg = this.linkProgram(gl, LIT_25D_VERT, LIT_25D_FRAG);
     this.floorProg = this.linkProgram(gl, FULLSCREEN_VERT, FLOOR_3D_FRAG);
     this.smokeProg = this.linkProgram(gl, FULLSCREEN_VERT, SMOKE_FOG_FRAG);
@@ -323,11 +338,36 @@ export class WebGL25DRenderer {
     this.quadCount++;
   }
 
+  private pushRigCommands(cmds: readonly RigDrawCommand[], alphaScale = 1): void {
+    for (let i = 0; i < cmds.length; i++) {
+      const c = cmds[i]!;
+      this.pushQuad(
+        c.key,
+        c.cx,
+        c.cy,
+        c.w,
+        c.h,
+        c.rot,
+        c.flipX,
+        c.zDepth,
+        c.r,
+        c.g,
+        c.b,
+        c.a * alphaScale,
+        c.hitFlash,
+        c.sickMix,
+        c.emissive,
+        c.zapPulse,
+      );
+    }
+  }
+
   private flushBatch(
     gl: WebGL2RenderingContext,
     camera: Camera25D,
     time: number,
     reflectMode: boolean,
+    ambientRgb: [number, number, number],
   ): void {
     if (this.quadCount === 0 || !this.litProg) return;
     gl.useProgram(this.litProg);
@@ -347,7 +387,12 @@ export class WebGL25DRenderer {
     gl.uniform2f(gl.getUniformLocation(this.litProg, 'uShake'), camera.shakeX, camera.shakeY);
     gl.uniform1f(gl.getUniformLocation(this.litProg, 'uReflectMode'), reflectMode ? 1 : 0);
     gl.uniform1f(gl.getUniformLocation(this.litProg, 'uTime'), time);
-    gl.uniform3f(gl.getUniformLocation(this.litProg, 'uAmbient'), 0.44, 0.34, 0.56);
+    gl.uniform3f(
+      gl.getUniformLocation(this.litProg, 'uAmbient'),
+      ambientRgb[0],
+      ambientRgb[1],
+      ambientRgb[2],
+    );
     gl.uniform3fv(gl.getUniformLocation(this.litProg, 'uLightPos'), this.lightPosData);
     gl.uniform4fv(gl.getUniformLocation(this.litProg, 'uLightColor'), this.lightColData);
 
@@ -358,9 +403,15 @@ export class WebGL25DRenderer {
     this.quadCount = 0;
   }
 
-  private computeDynamicLights(state: MatchState, time: number): { fA: number; fB: number } {
-    const fA = Math.sin(time * 17.3) * Math.sin(time * 37.1) > 0.72 ? 0.42 : 1.0;
-    const fB = Math.sin(time * 13.1 + 1.4) * Math.sin(time * 29.7) > 0.76 ? 0.36 : 1.0;
+  private computeDynamicLights(
+    state: MatchState,
+    time: number,
+    beatPulse: number,
+  ): { fA: number; fB: number } {
+    const stageDef = getStageDef(state.stageId);
+    const fA = Math.sin(time * 17.3) * Math.sin(time * 37.1) > 0.75 ? 0.55 : 1.0;
+    const fB = Math.sin(time * 13.1 + 1.4) * Math.sin(time * 29.7) > 0.78 ? 0.5 : 1.0;
+    const bp = 1 + beatPulse * 0.24;
 
     const setLight = (
       idx: number,
@@ -381,13 +432,15 @@ export class WebGL25DRenderer {
       this.lightColData[idx * 4 + 3] = radius;
     };
 
-    // 4 dive-bar architectural neon point lights
-    setLight(0, 210, 128, 125, 0.05 * fA, 1.15 * fA, 1.35 * fA, 470); // COLD BEER cyan
-    setLight(1, 480, 118, 130, 1.35 * fB, 0.22 * fB, 0.78 * fB, 520); // LAST CALL magenta
-    setLight(2, 755, 132, 125, 0.35, 1.25, 0.72, 460); // LUH BAR mint/amber
-    setLight(3, 92, 340, 110, 1.25, 0.45, 0.9, 360); // Left Neon Jukebox
+    const la = stageDef.lightA;
+    const lb = stageDef.lightB;
+    const lc = stageDef.lightC;
 
-    // 2 dynamic combat lights attached to active projectiles or Super bursts!
+    setLight(0, 220, 145, 130, la[0] * fA * bp, la[1] * fA * bp, la[2] * fA * bp, 500);
+    setLight(1, 480, 140, 135, lb[0] * fB * bp, lb[1] * fB * bp, lb[2] * fB * bp, 540);
+    setLight(2, 745, 145, 130, lc[0] * bp, lc[1] * bp, lc[2] * bp, 490);
+    setLight(3, 86, 330, 115, 1.15 * bp, 0.42 * bp, 0.92 * bp, 380);
+
     let slot = 4;
     if (state.superFreezeSlot !== null) {
       const f = state.fighters[state.superFreezeSlot];
@@ -397,10 +450,10 @@ export class WebGL25DRenderer {
         f.x,
         FLOOR_SCREEN_Y - f.y - 84,
         105,
-        def.palette.rimRgb[0] * 1.9,
-        def.palette.rimRgb[1] * 1.9,
-        def.palette.rimRgb[2] * 1.9,
-        540,
+        def.palette.rimRgb[0] * 2.1,
+        def.palette.rimRgb[1] * 2.1,
+        def.palette.rimRgb[2] * 2.1,
+        560,
       );
     }
     for (const p of state.projectiles) {
@@ -423,27 +476,56 @@ export class WebGL25DRenderer {
     return { fA, fB };
   }
 
-  private enqueueFighter(f: FighterState, time: number): void {
-    const cmds = buildFighterRigQuads(f, time, this.atlas.getHeadKey(f.id));
-    for (let i = 0; i < cmds.length; i++) {
-      const c = cmds[i]!;
+  private enqueueLivingBarOverlay(
+    state: MatchState,
+    time: number,
+    beatPulse: number,
+  ): void {
+    // Beat-bouncing foreground/midground bar crowd silhouettes cheering on hype moments!
+    const bounce = beatPulse * 10 + this.crowdHype * Math.abs(Math.sin(time * 16)) * 16;
+    const patrons = [
+      { x: 145, y: 406, scale: 0.72, flip: 1 as const, phase: 0 },
+      { x: 255, y: 410, scale: 0.68, flip: -1 as const, phase: 1.4 },
+      { x: 705, y: 408, scale: 0.7, flip: 1 as const, phase: 2.2 },
+      { x: 822, y: 404, scale: 0.74, flip: -1 as const, phase: 0.8 },
+    ];
+    for (const p of patrons) {
+      const sway = Math.sin(time * 4.5 + p.phase) * 0.06;
       this.pushQuad(
-        c.key,
-        c.cx,
-        c.cy,
-        c.w,
-        c.h,
-        c.rot,
-        c.flipX,
-        c.zDepth,
-        c.r,
-        c.g,
-        c.b,
-        c.a,
-        c.hitFlash,
-        c.sickMix,
-        c.emissive,
-        c.zapPulse,
+        'crowdPatron',
+        p.x,
+        p.y - bounce * (0.65 + (p.phase % 0.5)),
+        88 * p.scale,
+        118 * p.scale,
+        sway,
+        p.flip,
+        -0.55,
+        0.55,
+        0.45,
+        0.72,
+        0.62,
+      );
+    }
+
+    // Cracked glass overlay on left corner Jukebox / Door when smashed by Wall-Bounce!
+    if (state.stageDamage.jukeboxHits > 0) {
+      this.pushQuad(
+        'crackedGlass',
+        78,
+        345,
+        96,
+        96,
+        state.stageDamage.jukeboxHits * 0.35,
+        1,
+        -0.4,
+        1,
+        1,
+        1,
+        Math.min(0.95, 0.55 + state.stageDamage.jukeboxHits * 0.2),
+        0,
+        0,
+        0.8,
+        0,
       );
     }
   }
@@ -489,7 +571,7 @@ export class WebGL25DRenderer {
   private enqueueParticles(particles: ParticleSystem): void {
     for (const p of particles.particles) {
       if (!p.active) continue;
-      const alpha = p.kind === 'ambient' ? 0.24 : Math.max(0, Math.min(1, p.life / p.maxLife));
+      const alpha = p.kind === 'ambient' ? 0.22 : Math.max(0, Math.min(1, p.life / p.maxLife));
       const key: SpriteKey =
         p.kind === 'glass' ? 'glassShard' : p.kind === 'vomit' ? 'proj_vomit' : 'softGlow';
       this.pushQuad(
@@ -518,7 +600,12 @@ export class WebGL25DRenderer {
     camera: Camera25D,
     particles: ParticleSystem,
     time: number,
+    dt: number,
+    beatPulse: number,
   ): void {
+    this.ghosts.update(dt);
+    this.crowdHype = Math.max(0, this.crowdHype - dt * 1.15);
+
     if (!this.gl) {
       this.renderCanvas2DFallback(state, camera, particles);
       return;
@@ -536,10 +623,12 @@ export class WebGL25DRenderer {
     const bloomA = this.bloomA!;
     const bloomB = this.bloomB!;
 
-    const { fA, fB } = this.computeDynamicLights(state, time);
+    const stageDef = getStageDef(state.stageId);
+    const { fA, fB } = this.computeDynamicLights(state, time, beatPulse);
     const highFx = this.quality === 'high';
+    const superDarken = state.superFreezeSlot !== null ? 0.78 : 0.0;
 
-    // --- PASS 1: Planar Floor Reflections FBO (inverted fighters + projectiles + neon signs) ---
+    // --- PASS 1: Planar Floor Reflections FBO ---
     if (highFx) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, reflectFbo.fbo);
       gl.viewport(0, 0, reflectFbo.width, reflectFbo.height);
@@ -547,12 +636,12 @@ export class WebGL25DRenderer {
       gl.clear(gl.COLOR_BUFFER_BIT);
 
       this.quadCount = 0;
-      this.enqueueFighter(state.fighters[0], time);
-      this.enqueueFighter(state.fighters[1], time);
+      this.pushRigCommands(buildFighterRigQuads(state.fighters[0], time, this.atlas.getHeadKey(state.fighters[0].id)));
+      this.pushRigCommands(buildFighterRigQuads(state.fighters[1], time, this.atlas.getHeadKey(state.fighters[1].id)));
       for (const p of state.projectiles) {
         if (p.kind !== 'puddle') this.enqueueProjectile(p);
       }
-      this.flushBatch(gl, camera, time, true);
+      this.flushBatch(gl, camera, time, true, stageDef.ambientRgb);
     }
 
     // --- PASS 2: Main 2.5D Scene FBO ---
@@ -561,24 +650,52 @@ export class WebGL25DRenderer {
     gl.clearColor(0.035, 0.012, 0.075, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    // 2a. Deep background exterior window + bar wall + neon signs + props
+    // 2a. Illustrated Comic-Arcade Stage Backdrop with live 6-light Normal Map lighting!
+    const stageGpu = this.stages.getGpu(state.stageId);
+    if (this.stageBgProg && stageGpu && stageGpu.loaded) {
+      gl.disable(gl.BLEND);
+      gl.useProgram(this.stageBgProg);
+      gl.bindVertexArray(this.emptyVao);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, stageGpu.diffuse);
+      gl.uniform1i(gl.getUniformLocation(this.stageBgProg, 'uStageDiffuse'), 0);
+
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, stageGpu.normal);
+      gl.uniform1i(gl.getUniformLocation(this.stageBgProg, 'uStageNormal'), 1);
+
+      gl.uniform2f(gl.getUniformLocation(this.stageBgProg, 'uResolution'), ARENA_WIDTH, ARENA_HEIGHT);
+      gl.uniform2f(gl.getUniformLocation(this.stageBgProg, 'uCamPos'), camera.x, camera.y);
+      gl.uniform1f(gl.getUniformLocation(this.stageBgProg, 'uCamZoom'), camera.zoom);
+      gl.uniform2f(gl.getUniformLocation(this.stageBgProg, 'uShake'), camera.shakeX, camera.shakeY);
+      gl.uniform3fv(gl.getUniformLocation(this.stageBgProg, 'uLightPos'), this.lightPosData);
+      gl.uniform4fv(gl.getUniformLocation(this.stageBgProg, 'uLightColor'), this.lightColData);
+      gl.uniform3f(
+        gl.getUniformLocation(this.stageBgProg, 'uAmbient'),
+        stageDef.ambientRgb[0],
+        stageDef.ambientRgb[1],
+        stageDef.ambientRgb[2],
+      );
+      gl.uniform1f(gl.getUniformLocation(this.stageBgProg, 'uBeatPulse'), beatPulse);
+      gl.uniform1f(gl.getUniformLocation(this.stageBgProg, 'uDarken'), superDarken);
+
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.enable(gl.BLEND);
+    } else {
+      // Brief boot fallback before illustrated stage JPG finishes loading (<50ms)
+      this.quadCount = 0;
+      this.pushQuad('skyWindow', 480, 148, 1080, 290, 0, 1, -3.5, 1, 1, 1, 1, 0, 0, 0.22, 0);
+      this.pushQuad('barWall', 480, 215, 1140, 446, 0, 1, -1.8, 1, 1, 1, 1, 0, 0, 0.04, 0);
+      this.flushBatch(gl, camera, time, false, stageDef.ambientRgb);
+    }
+
+    // 2b. Living beat-synced bar patrons & smashed corner props
     this.quadCount = 0;
-    this.pushQuad('skyWindow', 480, 148, 1080, 290, 0, 1, -3.5, 1, 1, 1, 1, 0, 0, 0.22, 0);
-    this.pushQuad('barWall', 480, 215, 1140, 446, 0, 1, -1.8, 1, 1, 1, 1, 0, 0, 0.04, 0);
+    this.enqueueLivingBarOverlay(state, time, beatPulse);
+    this.flushBatch(gl, camera, time, false, stageDef.ambientRgb);
 
-    // Flickering dive-bar neon signs framed cleanly below the top HP HUD!
-    this.pushQuad('neonColdBeer', 205, 160, 148, 76, -0.05, 1, -1.5, 1, 1, 1, 1, 0, 0, 1.05 * fA, 0);
-    this.pushQuad('neonLastCall', 480, 148, 214, 84, 0.02, 1, -1.5, 1, 1, 1, 1, 0, 0, 1.15 * fB, 0);
-    this.pushQuad('neonLuhBar', 758, 160, 148, 76, 0.06, 1, -1.5, 1, 1, 1, 1, 0, 0, 1.0, 0);
-
-    // Foreground-mid props flanking the ring
-    this.pushQuad('jukebox', 76, 336, 148, 210, 0, 1, -0.8, 1, 1, 1, 1, 0, 0, 0.42, 0);
-    this.pushQuad('keg', 886, 392, 88, 102, 0, 1, -0.8, 1, 1, 1, 1, 0, 0, 0.08, 0);
-    this.pushQuad('keg', 892, 304, 82, 96, 0.08, 1, -0.8, 1, 1, 1, 1, 0, 0, 0.08, 0);
-    this.pushQuad('barstool', 816, 378, 86, 108, -0.04, 1, -0.7, 1, 1, 1, 1, 0, 0, 0.08, 0);
-    this.flushBatch(gl, camera, time, false);
-
-    // 2b. True 3D Perspective Tilted Floor + Rippled Puddle Reflections!
+    // 2c. True 3D Perspective Stage Floor + Rippled Wet Puddle Reflections!
     if (this.floorProg) {
       gl.useProgram(this.floorProg);
       gl.bindVertexArray(this.emptyVao);
@@ -592,11 +709,25 @@ export class WebGL25DRenderer {
       gl.uniform1f(gl.getUniformLocation(this.floorProg, 'uTime'), time);
       gl.uniform3fv(gl.getUniformLocation(this.floorProg, 'uLightPos'), this.lightPosData);
       gl.uniform4fv(gl.getUniformLocation(this.floorProg, 'uLightColor'), this.lightColData);
+      gl.uniform3f(
+        gl.getUniformLocation(this.floorProg, 'uFloorDark'),
+        stageDef.floorDarkRgb[0],
+        stageDef.floorDarkRgb[1],
+        stageDef.floorDarkRgb[2],
+      );
+      gl.uniform3f(
+        gl.getUniformLocation(this.floorProg, 'uFloorLight'),
+        stageDef.floorLightRgb[0],
+        stageDef.floorLightRgb[1],
+        stageDef.floorLightRgb[2],
+      );
+      gl.uniform1f(gl.getUniformLocation(this.floorProg, 'uBeatPulse'), beatPulse);
       gl.uniform1f(gl.getUniformLocation(this.floorProg, 'uEnableReflections'), highFx ? 1 : 0);
+      gl.uniform1f(gl.getUniformLocation(this.floorProg, 'uDarken'), superDarken);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
-    // 2c. Ground drop shadows + 2.5D fighters + projectiles + particles
+    // 2d. Ground shadows + Neon Afterimage Ghost Trails + Connected 2.5D Fighters + Projectiles + Particles
     this.quadCount = 0;
     for (const f of state.fighters) {
       const shScale = 1 / (1 + f.y / 210);
@@ -604,27 +735,37 @@ export class WebGL25DRenderer {
         'softGlow',
         f.x,
         FLOOR_SCREEN_Y + 6,
-        106 * shScale,
-        24 * shScale,
+        112 * shScale,
+        26 * shScale,
         0,
         1,
         0,
         0.03,
         0.01,
         0.06,
-        0.72 * shScale,
+        0.74 * shScale,
       );
     }
 
-    this.enqueueFighter(state.fighters[0], time);
-    this.enqueueFighter(state.fighters[1], time);
+    for (const g of this.ghosts.ghosts) {
+      const fade = Math.max(0, g.life / g.maxLife);
+      this.pushRigCommands(g.commands, fade * 0.72);
+    }
+
+    this.pushRigCommands(
+      buildFighterRigQuads(state.fighters[0], time, this.atlas.getHeadKey(state.fighters[0].id)),
+    );
+    this.pushRigCommands(
+      buildFighterRigQuads(state.fighters[1], time, this.atlas.getHeadKey(state.fighters[1].id)),
+    );
+
     for (const p of state.projectiles) {
       this.enqueueProjectile(p);
     }
     this.enqueueParticles(particles);
-    this.flushBatch(gl, camera, time, false);
+    this.flushBatch(gl, camera, time, false, [0.58, 0.5, 0.68]);
 
-    // 2d. Volumetric Dive-Bar Smoke & Neon Light Cones
+    // 2e. Volumetric Dive-Bar Smoke & Beat-Pulsing Neon Light Cones
     if (highFx && this.smokeProg) {
       gl.useProgram(this.smokeProg);
       gl.bindVertexArray(this.emptyVao);
@@ -632,13 +773,13 @@ export class WebGL25DRenderer {
       gl.uniform2f(gl.getUniformLocation(this.smokeProg, 'uCamPos'), camera.x, camera.y);
       gl.uniform1f(gl.getUniformLocation(this.smokeProg, 'uFlickerA'), fA);
       gl.uniform1f(gl.getUniformLocation(this.smokeProg, 'uFlickerB'), fB);
+      gl.uniform1f(gl.getUniformLocation(this.smokeProg, 'uBeatPulse'), beatPulse);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
     // --- PASS 3: Half-Res GPU Neon Bloom ---
     if (highFx && this.bloomExtractProg && this.bloomBlurProg) {
       gl.disable(gl.BLEND);
-      // Extract bright neon pixels -> bloomA
       gl.bindFramebuffer(gl.FRAMEBUFFER, bloomA.fbo);
       gl.viewport(0, 0, bloomA.width, bloomA.height);
       gl.useProgram(this.bloomExtractProg);
@@ -648,7 +789,6 @@ export class WebGL25DRenderer {
       gl.uniform1i(gl.getUniformLocation(this.bloomExtractProg, 'uScene'), 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-      // Horizontal blur -> bloomB
       gl.bindFramebuffer(gl.FRAMEBUFFER, bloomB.fbo);
       gl.useProgram(this.bloomBlurProg);
       gl.bindTexture(gl.TEXTURE_2D, bloomA.tex);
@@ -656,7 +796,6 @@ export class WebGL25DRenderer {
       gl.uniform2f(gl.getUniformLocation(this.bloomBlurProg, 'uDir'), 2.0 / bloomA.width, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-      // Vertical blur -> bloomA
       gl.bindFramebuffer(gl.FRAMEBUFFER, bloomA.fbo);
       gl.bindTexture(gl.TEXTURE_2D, bloomB.tex);
       gl.uniform2f(gl.getUniformLocation(this.bloomBlurProg, 'uDir'), 0, 2.0 / bloomA.height);
@@ -664,7 +803,7 @@ export class WebGL25DRenderer {
       gl.enable(gl.BLEND);
     }
 
-    // --- PASS 4: Final Post-Process Composite to Screen ---
+    // --- PASS 4: Final Post-Process Composite ---
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     if (this.postProg) {
@@ -682,7 +821,7 @@ export class WebGL25DRenderer {
 
       gl.uniform2f(gl.getUniformLocation(this.postProg, 'uResolution'), this.canvas.width, this.canvas.height);
       gl.uniform1f(gl.getUniformLocation(this.postProg, 'uTime'), time);
-      gl.uniform1f(gl.getUniformLocation(this.postProg, 'uBloomStrength'), highFx ? 0.68 : 0.0);
+      gl.uniform1f(gl.getUniformLocation(this.postProg, 'uBloomStrength'), highFx ? 0.62 : 0.0);
       gl.uniform1f(gl.getUniformLocation(this.postProg, 'uChromatic'), highFx ? camera.chromatic : 0);
       gl.uniform4f(
         gl.getUniformLocation(this.postProg, 'uFlash'),
@@ -721,14 +860,13 @@ export class WebGL25DRenderer {
 
     ctx.save();
     ctx.scale(scaleX, scaleY);
-    ctx.fillStyle = '#12071f';
-    ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
-
-    // Draw atlas barWall and checkered floor cleanly in Canvas2D fallback
-    const wall = this.atlas.regions.barWall;
-    ctx.drawImage(this.atlas.diffuseCanvas, wall.x, wall.y, wall.w, wall.h, 0, 0, ARENA_WIDTH, 430);
-    ctx.fillStyle = '#1c0f24';
-    ctx.fillRect(0, 424, ARENA_WIDTH, ARENA_HEIGHT - 424);
+    const stageImg = this.stages.getImage(state.stageId);
+    if (stageImg) {
+      ctx.drawImage(stageImg, 0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+    } else {
+      ctx.fillStyle = '#12071f';
+      ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+    }
 
     ctx.translate(camera.shakeX, camera.shakeY);
     for (const f of state.fighters) {

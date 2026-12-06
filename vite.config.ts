@@ -82,7 +82,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,wav}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,wav}'],
         navigateFallbackDenylist: [/^\/api\//],
       },
     }),

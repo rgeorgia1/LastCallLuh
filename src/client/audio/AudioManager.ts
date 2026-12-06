@@ -1,6 +1,6 @@
 import { LUH_SOUND_URLS } from 'virtual:luh-sounds';
 import { getFighterDef } from '../../shared/roster';
-import type { FighterId } from '../../shared/types';
+import type { FighterId, StageId } from '../../shared/types';
 import { SynthwaveMusicEngine, type MusicMode } from './SynthwaveMusicEngine';
 
 export const PITCH_MIN = 0.94;
@@ -132,6 +132,14 @@ export class AudioManager {
     this.music.setMode(mode);
   }
 
+  public setStageTheme(stageId: StageId): void {
+    this.music.setStageTheme(stageId);
+  }
+
+  public getBeatPulse(): number {
+    return this.musicMuted ? 0 : this.music.getBeatPulse();
+  }
+
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
@@ -239,7 +247,11 @@ export class AudioManager {
     this.musicGain.gain.setTargetAtTime(0.52, now + holdSec, 0.09);
   }
 
-  public playLuhVocal(fighterId: FighterId, kind: 'light' | 'stressed' | 'crash'): void {
+  public playLuhVocal(
+    fighterId: FighterId,
+    kind: 'light' | 'stressed' | 'crash',
+    slowMoPitchDrop = false,
+  ): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain || this.sfxMuted) return;
     if (ctx.state === 'suspended') void ctx.resume();
@@ -261,13 +273,20 @@ export class AudioManager {
     const def = getFighterDef(fighterId);
     const src = ctx.createBufferSource();
     src.buffer = clip.buffer;
-    src.playbackRate.value = def.voicePitch * randomPitchJitter();
+    const baseRate = def.voicePitch * randomPitchJitter();
+    const now = ctx.currentTime;
+    if (slowMoPitchDrop) {
+      src.playbackRate.setValueAtTime(baseRate * 0.92, now);
+      src.playbackRate.exponentialRampToValueAtTime(baseRate * 0.52, now + 0.55);
+    } else {
+      src.playbackRate.value = baseRate;
+    }
 
     const g = ctx.createGain();
     g.gain.value = kind === 'crash' ? 1.0 : kind === 'stressed' ? 0.92 : 0.78;
     src.connect(g);
     g.connect(this.sfxGain);
-    src.start(ctx.currentTime);
+    src.start(now);
 
     if (kind !== 'light') {
       this.duckMusic(0.26, 0.18);
@@ -409,10 +428,93 @@ export class AudioManager {
     }
   }
 
+  public playDash(backdash: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || !this.noiseBuffer || this.sfxMuted) return;
+    const now = ctx.currentTime;
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(backdash ? 1800 : 1200, now);
+    bp.frequency.exponentialRampToValueAtTime(420, now + 0.11);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    n.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    n.start(now);
+    n.stop(now + 0.13);
+  }
+
+  public playWallBounce(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(36, now + 0.22);
+    g.gain.setValueAtTime(0.65, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.25);
+    this.playBottleShatter();
+  }
+
+  public playRecordScratch(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(1450, now + 0.08);
+    osc.frequency.exponentialRampToValueAtTime(180, now + 0.22);
+    g.gain.setValueAtTime(0.28, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.25);
+    this.music.triggerJukeboxJump();
+    this.duckMusic(0.2, 0.2);
+  }
+
+  public playCrowdCheer(big = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || !this.noiseBuffer || this.sfxMuted) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620, now);
+    bp.frequency.linearRampToValueAtTime(1180, now + 0.22);
+    bp.Q.value = 1.6;
+    const g = ctx.createGain();
+    const dur = big ? 0.65 : 0.36;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(big ? 0.24 : 0.14, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+  }
+
   public playKoFinish(loserId: FighterId): void {
-    this.playLuhVocal(loserId, 'crash');
+    this.playLuhVocal(loserId, 'crash', true);
     this.playHit(true, true);
     this.playBottleShatter();
+    this.playCrowdCheer(true);
     this.music.playKoTapeStop();
   }
 

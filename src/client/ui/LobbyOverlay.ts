@@ -1,6 +1,7 @@
 import { FIGHTER_ROSTER, getFighterDef } from '../../shared/roster';
 import { normalizeRoomCode, type RoomSnapshot } from '../../shared/protocol';
-import type { CpuDifficulty, FighterId, GameMode, PlayerSlot } from '../../shared/types';
+import { STAGE_LIST } from '../../shared/stages';
+import type { CpuDifficulty, FighterId, GameMode, PlayerSlot, StageId } from '../../shared/types';
 import type { FxQuality } from '../render/WebGLRenderer';
 
 export interface LobbyCallbacks {
@@ -8,19 +9,21 @@ export interface LobbyCallbacks {
     mode: 'cpu' | 'local2p',
     p1: FighterId,
     p2: FighterId,
+    stageId: StageId,
     difficulty: CpuDifficulty,
   ) => void;
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onLeaveRoom: () => void;
   onOnlineSelectFighter: (fighterId: FighterId) => void;
+  onOnlineSelectStage: (stageId: StageId) => void;
   onOnlineToggleReady: () => void;
   onRematch: () => void;
   onReturnToMenu: () => void;
   onToggleMusic: () => boolean;
   onToggleSfx: () => boolean;
   onToggleFx: () => FxQuality;
-  onPreviewSelect: (p1: FighterId, p2: FighterId) => void;
+  onPreviewSelect: (p1: FighterId, p2: FighterId, stageId: StageId) => void;
   onUserGesture: () => void;
 }
 
@@ -42,6 +45,7 @@ export class LobbyOverlay {
   private activeMatchMode: GameMode = 'cpu';
   private p1Choice: FighterId = 'jenkins';
   private p2Choice: FighterId = 'd-rock';
+  private stageChoice: StageId = 'main-bar';
   private pickingSlot: PlayerSlot = 0;
   private difficulty: CpuDifficulty = 'buzzed';
   private controlsOpen = false;
@@ -263,7 +267,8 @@ export class LobbyOverlay {
     if (error !== undefined) this.onlineError = error;
     if (room) {
       this.mode = 'online';
-      this.cb.onPreviewSelect(room.fighters[0], room.fighters[1]);
+      this.stageChoice = room.stageId;
+      this.cb.onPreviewSelect(room.fighters[0], room.fighters[1], room.stageId);
     }
     this.renderMenu();
   }
@@ -283,18 +288,19 @@ export class LobbyOverlay {
   private renderMatchKeyBar(): void {
     if (this.activeMatchMode === 'local2p') {
       this.matchKeyBar.innerHTML = `
-        <span class="kb-group p1"><b>P1</b> <kbd>WASD</kbd> Move · <kbd>F</kbd> Jab · <kbd>G</kbd> Heavy · <kbd>H</kbd> Spec · <kbd>T</kbd> Parry · <kbd>R</kbd> Super</span>
+        <span class="kb-group p1"><b>P1</b> <kbd>WASD</kbd> Move · <kbd>Q</kbd> Dash · <kbd>E</kbd> Throw · <kbd>F</kbd> Jab · <kbd>G</kbd> Heavy · <kbd>H</kbd> Spec · <kbd>T</kbd> Parry · <kbd>R</kbd> Super</span>
         <span class="kb-sep">|</span>
-        <span class="kb-group p2"><b>P2</b> <kbd>↑←↓→</kbd> Move · <kbd>J</kbd> Jab · <kbd>K</kbd> Heavy · <kbd>L</kbd> Spec · <kbd>U</kbd> Parry · <kbd>I</kbd> Super</span>
+        <span class="kb-group p2"><b>P2</b> <kbd>↑←↓→</kbd> Move · <kbd>O</kbd> Dash · <kbd>P</kbd> Throw · <kbd>J</kbd> Jab · <kbd>K</kbd> Heavy · <kbd>L</kbd> Spec · <kbd>U</kbd> Parry · <kbd>I</kbd> Super</span>
       `;
     } else {
       this.matchKeyBar.innerHTML = `
-        <span class="kb-item"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move/Jump</span>
-        <span class="kb-item"><kbd>J</kbd> Jab</span>
+        <span class="kb-item"><kbd>WASD</kbd> Move</span>
+        <span class="kb-item"><kbd>Shift</kbd> Dash</span>
+        <span class="kb-item"><kbd>J</kbd> 3-Hit Jab</span>
         <span class="kb-item"><kbd>K</kbd> Heavy</span>
-        <span class="kb-item"><kbd>S</kbd>+<kbd>K</kbd> Sweep</span>
         <span class="kb-item"><kbd>L</kbd> Special</span>
-        <span class="kb-item"><kbd>Space</kbd> Parry/Block</span>
+        <span class="kb-item"><kbd>E</kbd> Throw</span>
+        <span class="kb-item"><kbd>Space</kbd> Parry</span>
         <span class="kb-item k-super ${this.superReadyGlow ? 'is-super-ready' : ''}"><kbd>I</kbd> SUPER!</span>
       `;
     }
@@ -317,11 +323,13 @@ export class LobbyOverlay {
         <div class="controls-grid">
           <div class="controls-panel">
             <div class="panel-title cyan">1P / VS CPU / ONLINE 1V1</div>
-            <div class="key-row"><span class="key-caps"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span>Jump / Walk / Crouch</span></div>
-            <div class="key-row"><span class="key-caps"><kbd>J</kbd> / <kbd>Z</kbd></span><span>Light Jab (chains into Heavy/Special!)</span></div>
-            <div class="key-row"><span class="key-caps"><kbd>K</kbd> / <kbd>X</kbd></span><span>Heavy Hit · Hold <kbd>S</kbd>+<kbd>K</kbd> to Sweep</span></div>
-            <div class="key-row"><span class="key-caps"><kbd>L</kbd> / <kbd>C</kbd></span><span>Signature Special (Hat, Bottle, Slam, Uppercut, Spew)</span></div>
-            <div class="key-row"><span class="key-caps"><kbd>Space</kbd> / <kbd>U</kbd></span><span>Hold to Block · Tap right before hit to <b>PARRY</b>!</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span>Jump / Walk / Crouch · 2×Tap to Dash!</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>Shift</kbd></span><span>Quick Forward Dash / Backdash (6f i-frames!)</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>J</kbd> / <kbd>Z</kbd></span><span>3-Hit Target Combo (Jab → Hook → Uppercut!)</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>K</kbd> / <kbd>X</kbd></span><span>Heavy · <kbd>D</kbd>+<kbd>K</kbd> Lunge · <kbd>S</kbd>+<kbd>K</kbd> Sweep</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>L</kbd> / <kbd>C</kbd></span><span>Signature Special</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>E</kbd> / <kbd>J</kbd>+<kbd>Space</kbd></span><span>Unblockable Barroom Collar Throw!</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>Space</kbd> / <kbd>U</kbd></span><span>Hold Block · Tap before hit to <b>PARRY</b>!</span></div>
             <div class="key-row"><span class="key-caps"><kbd>I</kbd> / <kbd>J</kbd>+<kbd>K</kbd></span><span><b>100% HYPE SUPER FINISHER!</b></span></div>
           </div>
 
@@ -329,11 +337,13 @@ export class LobbyOverlay {
             <div class="panel-title magenta">LOCAL 2P SHARED KEYBOARD</div>
             <div class="sub-label">Player 1 (Left Side)</div>
             <div class="key-row"><span class="key-caps"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Move / Jump / Crouch</span></div>
-            <div class="key-row"><span class="key-caps"><kbd>F</kbd> <kbd>G</kbd> <kbd>H</kbd></span><span>Jab · Heavy · Special</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>F</kbd> <kbd>G</kbd> <kbd>H</kbd></span><span>3-Hit Jab · Heavy · Special</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>Q</kbd> / <kbd>E</kbd></span><span>Dash · Collar Throw</span></div>
             <div class="key-row"><span class="key-caps"><kbd>T</kbd> / <kbd>R</kbd></span><span>Block & Parry · Super Finisher</span></div>
             <div class="sub-label" style="margin-top:6px;">Player 2 (Right Side)</div>
             <div class="key-row"><span class="key-caps"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span>Move / Jump / Crouch</span></div>
-            <div class="key-row"><span class="key-caps"><kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd></span><span>Jab · Heavy · Special</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd></span><span>3-Hit Jab · Heavy · Special</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>O</kbd> / <kbd>P</kbd></span><span>Dash · Collar Throw</span></div>
             <div class="key-row"><span class="key-caps"><kbd>U</kbd> / <kbd>I</kbd></span><span>Block & Parry · Super Finisher</span></div>
           </div>
         </div>
@@ -344,7 +354,7 @@ export class LobbyOverlay {
         </div>
 
         <div class="pro-tips">
-          <b>BRAWL TIPS:</b> Land <kbd>J</kbd> → cancel straight into <kbd>K</kbd> → <kbd>L</kbd> for quick 3-hit combos · Jump + <kbd>J</kbd>/<kbd>K</kbd> does an overhead flying knee/elbow · Tap <kbd>Space</kbd> right as a punch lands to <b>PARRY</b> (0 damage, +16% Hype, staggers attacker!).
+          <b>BRAWL TIPS:</b> Mash <kbd>J</kbd>×3 for a Pop-Up Uppercut, then cancel into <kbd>L</kbd> Special! Smash a foe into the left corner Jukebox with Heavy/Throw for a <b>WALL BOUNCE</b> + vinyl record-scratch! Use <kbd>E</kbd> Throw to punish blocking turtles.
         </div>
       </div>
     `;
@@ -581,7 +591,7 @@ export class LobbyOverlay {
         } else {
           if (this.pickingSlot === 0) this.p1Choice = f.id;
           else this.p2Choice = f.id;
-          this.cb.onPreviewSelect(this.p1Choice, this.p2Choice);
+          this.cb.onPreviewSelect(this.p1Choice, this.p2Choice, this.stageChoice);
           this.renderMenu();
         }
       });
@@ -589,6 +599,35 @@ export class LobbyOverlay {
       grid.appendChild(btn);
     }
     wrap.appendChild(grid);
+
+    // 3-Stage Illustrated Arena Selector!
+    const stageRow = document.createElement('div');
+    stageRow.className = 'stage-picker-row';
+    const activeStage = this.room ? this.room.stageId : this.stageChoice;
+    for (const st of STAGE_LIST) {
+      const sb = document.createElement('button');
+      sb.type = 'button';
+      sb.className = `stage-chip ${activeStage === st.id ? 'is-active' : ''}`;
+      sb.innerHTML = `
+        <img src="${st.imageUrl}" alt="${st.name}" draggable="false" />
+        <div class="stage-chip-label">
+          <strong>${st.name}</strong>
+          <span>♪ ${st.musicTrackTitle}</span>
+        </div>
+      `;
+      sb.addEventListener('click', () => {
+        this.cb.onUserGesture();
+        this.stageChoice = st.id;
+        if (this.mode === 'online' && this.room) {
+          this.cb.onOnlineSelectStage(st.id);
+        } else {
+          this.cb.onPreviewSelect(this.p1Choice, this.p2Choice, this.stageChoice);
+          this.renderMenu();
+        }
+      });
+      stageRow.appendChild(sb);
+    }
+    wrap.appendChild(stageRow);
 
     const inspectId =
       this.mode === 'online' && this.room && this.onlineRole !== null
@@ -640,6 +679,7 @@ export class LobbyOverlay {
           this.mode === 'cpu' ? 'cpu' : 'local2p',
           this.p1Choice,
           this.p2Choice,
+          this.stageChoice,
           this.difficulty,
         );
       });
@@ -668,7 +708,7 @@ export class LobbyOverlay {
       `;
     } else {
       kbCard.innerHTML = `
-        <div class="kb-line"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move/Jump · <kbd>J</kbd> Jab · <kbd>K</kbd> Heavy (<kbd>S</kbd>+<kbd>K</kbd> Sweep) · <kbd>L</kbd> Special · <kbd>Space</kbd> Block/Parry · <kbd>I</kbd> Super</div>
+        <div class="kb-line"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move · <kbd>Shift</kbd> Dash · <kbd>J</kbd> 3-Hit Jab · <kbd>K</kbd> Heavy · <kbd>L</kbd> Special · <kbd>E</kbd> Throw · <kbd>Space</kbd> Parry · <kbd>I</kbd> Super</div>
       `;
     }
     foot.appendChild(kbCard);

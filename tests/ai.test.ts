@@ -13,9 +13,9 @@ describe('CpuController stability & combat behavior', () => {
       const m1 = ai1.computeInput(state, 0);
       const m2 = ai2.computeInput(state, 1);
       expect(m1).toBeGreaterThanOrEqual(0);
-      expect(m1).toBeLessThanOrEqual(511);
+      expect(m1).toBeLessThanOrEqual(2047);
       expect(m2).toBeGreaterThanOrEqual(0);
-      expect(m2).toBeLessThanOrEqual(511);
+      expect(m2).toBeLessThanOrEqual(2047);
 
       const res = stepMatchTick(state, m1, m2);
       for (const e of res.events) {

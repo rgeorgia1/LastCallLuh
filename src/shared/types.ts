@@ -1,5 +1,7 @@
 export type FighterId = 'jenkins' | 'd-rock' | 'doinsumfn' | 'guyborg' | 'ape';
 
+export type StageId = 'main-bar' | 'back-alley' | 'pool-hall';
+
 export type PlayerSlot = 0 | 1;
 
 export type GameMode = 'cpu' | 'local2p' | 'online';
@@ -15,6 +17,10 @@ export const INPUT_HEAVY = 1 << 5;
 export const INPUT_SPECIAL = 1 << 6;
 export const INPUT_BLOCK = 1 << 7;
 export const INPUT_SUPER = 1 << 8;
+export const INPUT_DASH = 1 << 9;
+export const INPUT_THROW = 1 << 10;
+
+export const MAX_INPUT_MASK = 2047;
 
 export const SIM_HZ = 60;
 export const FIXED_DT = 1 / SIM_HZ;
@@ -31,10 +37,12 @@ export type MoveKind =
   | 'crouchLight'
   | 'airLight'
   | 'heavy'
+  | 'forwardHeavy'
   | 'sweep'
   | 'airHeavy'
   | 'special'
-  | 'super';
+  | 'super'
+  | 'throw';
 
 export type FighterAction =
   | 'idle'
@@ -42,6 +50,7 @@ export type FighterAction =
   | 'crouch'
   | 'jump'
   | 'dash'
+  | 'backdash'
   | 'attack'
   | 'block'
   | 'parrySuccess'
@@ -140,6 +149,12 @@ export interface ProjectileState {
   lightRgb: [number, number, number];
 }
 
+export interface StageDamageState {
+  jukeboxHits: number;
+  rightPropHits: number;
+  bottlesBroken: number;
+}
+
 export interface FighterState {
   slot: PlayerSlot;
   id: FighterId;
@@ -155,12 +170,17 @@ export interface FighterState {
   actionTick: number;
   move: MoveKind | null;
   moveHitApplied: boolean;
+  lightComboStep: 0 | 1 | 2;
+  lightComboWindow: number;
   stunTicks: number;
   invulnTicks: number;
   parryWindowTicks: number;
   prevMask: number;
+  lastTapDir: -1 | 0 | 1;
+  tapTimer: number;
   comboCount: number;
   comboTimer: number;
+  wallBounceUsed: boolean;
   dashCooldown: number;
   specialCooldown: number;
   slipTicks: number;
@@ -172,11 +192,13 @@ export interface FighterState {
   squashY: number;
 }
 
-export type MatchPhase = 'intro' | 'fighting' | 'ko_slowmo' | 'round_over' | 'match_over';
+export type MatchPhase = 'vs_splash' | 'intro' | 'fighting' | 'ko_slowmo' | 'round_over' | 'match_over';
 
 export interface MatchState {
   tick: number;
   rngState: number;
+  stageId: StageId;
+  stageDamage: StageDamageState;
   phase: MatchPhase;
   phaseTicks: number;
   round: number;
@@ -205,6 +227,7 @@ export type TickEvent =
       superMove: boolean;
       counter: boolean;
       zap: boolean;
+      comboStep: 0 | 1 | 2;
     }
   | {
       type: 'block';
@@ -218,6 +241,36 @@ export type TickEvent =
       type: 'parry';
       tick: number;
       defender: PlayerSlot;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'throw';
+      tick: number;
+      attacker: PlayerSlot;
+      defender: PlayerSlot;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'dash';
+      tick: number;
+      slot: PlayerSlot;
+      x: number;
+      backdash: boolean;
+    }
+  | {
+      type: 'wall_bounce';
+      tick: number;
+      victim: PlayerSlot;
+      side: 'left' | 'right';
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'jukebox_smash';
+      tick: number;
+      hits: number;
       x: number;
       y: number;
     }

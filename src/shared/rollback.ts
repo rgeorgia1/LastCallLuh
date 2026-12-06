@@ -1,5 +1,5 @@
 import { cloneMatchState, createMatchState, stepMatchTick } from './sim';
-import type { FighterId, MatchState, PlayerSlot, TickEvent } from './types';
+import type { FighterId, MatchState, PlayerSlot, StageId, TickEvent } from './types';
 
 export const MAX_ROLLBACK_TICKS = 24;
 
@@ -27,8 +27,15 @@ export class RollbackController {
   private lastEmittedEventTick = -1;
   private rollbackCount = 0;
 
-  constructor(p1: FighterId, p2: FighterId, seed: number, localSlot: PlayerSlot) {
-    this.state = createMatchState(p1, p2, seed);
+  constructor(
+    p1: FighterId,
+    p2: FighterId,
+    seed: number,
+    localSlot: PlayerSlot,
+    stageId: StageId = 'main-bar',
+    skipVsSplash = false,
+  ) {
+    this.state = createMatchState(p1, p2, seed, stageId, skipVsSplash);
     this.localSlot = localSlot;
     this.remoteSlot = localSlot === 0 ? 1 : 0;
     this.saveSnapshot(0, this.state);

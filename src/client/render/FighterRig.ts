@@ -348,6 +348,35 @@ export function evaluateRigPose(f: FighterState, time: number): RigPoseAngles {
     return pose;
   }
 
+  if (f.action === 'dash') {
+    pose.pelvisDrop = 10;
+    pose.torsoTilt = 0.42;
+    pose.headTilt = -0.18;
+    pose.frontThigh = 0.85;
+    pose.frontShin = -0.45;
+    pose.backThigh = -0.95;
+    pose.backShin = -1.35;
+    pose.frontUpperArm = -0.65;
+    pose.frontForearm = 0.25;
+    pose.backUpperArm = -1.05;
+    pose.backForearm = -0.55;
+    return pose;
+  }
+
+  if (f.action === 'backdash') {
+    pose.pelvisDrop = 4;
+    pose.torsoTilt = -0.28;
+    pose.frontThigh = 0.92;
+    pose.frontShin = -0.55;
+    pose.backThigh = -0.55;
+    pose.backShin = -0.95;
+    pose.frontUpperArm = 1.25;
+    pose.frontForearm = 2.15;
+    pose.backUpperArm = -0.85;
+    pose.backForearm = -0.3;
+    return pose;
+  }
+
   if (f.action === 'attack' && f.move) {
     const m = def.moves[f.move];
     const t = f.actionTick;
@@ -356,31 +385,71 @@ export function evaluateRigPose(f: FighterState, time: number): RigPoseAngles {
     const startupP = clamp01(t / Math.max(1, m.startup));
     const recP = clamp01((t - m.startup - m.active) / Math.max(1, m.recovery));
 
-    // Helper blending Windup -> Active Snap -> Recovery
-    const ext = inStartup ? -0.45 * startupP : inActive ? 1.0 : 1.0 - recP;
+    // Snappy arcade fighting curve: coil tight -> 1-frame explosive snap -> smooth ease-out recovery
+    const snap = inStartup ? -0.55 * (startupP * startupP) : inActive ? 1.0 : Math.pow(1 - recP, 1.8);
 
     if (f.move === 'light') {
-      pose.torsoTilt = lerp(0.05, 0.24, Math.max(0, ext));
-      pose.frontUpperArm = lerp(0.35, 1.58, clamp01((ext + 0.45) / 1.45));
-      pose.frontForearm = lerp(1.9, 1.56, clamp01((ext + 0.45) / 1.45));
-      pose.backUpperArm = -0.35;
-      pose.backForearm = 1.45;
+      if (f.lightComboStep === 0) {
+        // Step 1: Crisp Lead Jab
+        pose.torsoTilt = lerp(0.04, 0.26, Math.max(0, snap));
+        pose.frontUpperArm = lerp(0.32, 1.62, clamp01((snap + 0.55) / 1.55));
+        pose.frontForearm = lerp(1.92, 1.56, clamp01((snap + 0.55) / 1.55));
+        pose.backUpperArm = -0.35;
+        pose.backForearm = 1.45;
+      } else if (f.lightComboStep === 1) {
+        // Step 2: Twisting Cross Hook (back arm snaps forward!)
+        pose.torsoTilt = lerp(-0.14, 0.34, Math.max(0, snap));
+        pose.backUpperArm = lerp(-0.45, 1.64, clamp01((snap + 0.55) / 1.55));
+        pose.backForearm = lerp(1.15, 1.56, clamp01((snap + 0.55) / 1.55));
+        pose.frontUpperArm = -0.55;
+        pose.frontForearm = 0.75;
+      } else {
+        // Step 3: Skyward Pop-Up Uppercut Finisher!
+        pose.pelvisDrop = inStartup ? 12 : -4;
+        pose.torsoTilt = inStartup ? 0.25 : -0.18;
+        pose.frontUpperArm = inStartup ? 0.15 : 2.85;
+        pose.frontForearm = inStartup ? 1.35 : 2.95;
+        pose.backUpperArm = -0.85;
+        pose.backForearm = -0.35;
+        pose.swingHeavy = true;
+      }
       pose.swingGlow = inActive;
+    } else if (f.move === 'throw') {
+      // Two-handed Barroom Collar Grab & Heave!
+      pose.torsoTilt = inStartup ? 0.22 : -0.24;
+      pose.frontUpperArm = inStartup ? 1.55 : 2.35;
+      pose.frontForearm = inStartup ? 1.65 : 2.65;
+      pose.backUpperArm = inStartup ? 1.45 : 2.15;
+      pose.backForearm = inStartup ? 1.55 : 2.45;
+      pose.swingGlow = inActive;
+      pose.swingHeavy = true;
+    } else if (f.move === 'forwardHeavy') {
+      // Lunging Flying Dropkick / Shoulder Tackle!
+      pose.pelvisDrop = 4;
+      pose.torsoTilt = inStartup ? -0.25 : 0.42;
+      pose.frontThigh = inStartup ? 0.45 : 1.72;
+      pose.frontShin = inStartup ? -0.45 : 1.68;
+      pose.backThigh = -0.85;
+      pose.backShin = -1.25;
+      pose.frontUpperArm = -0.65;
+      pose.frontForearm = 0.25;
+      pose.swingGlow = inActive;
+      pose.swingHeavy = true;
+      pose.swingLow = false;
     } else if (f.move === 'crouchLight') {
       pose.pelvisDrop = 24;
       pose.torsoTilt = -0.08;
-      pose.frontThigh = lerp(0.8, 1.52, Math.max(0, ext));
-      pose.frontShin = lerp(-0.6, 1.46, Math.max(0, ext));
+      pose.frontThigh = lerp(0.8, 1.52, Math.max(0, snap));
+      pose.frontShin = lerp(-0.6, 1.46, Math.max(0, snap));
       pose.backThigh = -0.45;
       pose.backShin = -1.25;
       pose.swingGlow = inActive;
       pose.swingLow = true;
     } else if (f.move === 'heavy') {
-      // Big coiled windup -> lunging barroom haymaker!
       pose.pelvisDrop = inActive ? 8 : 4;
-      pose.torsoTilt = inStartup ? lerp(0.0, -0.32, startupP) : lerp(0.38, 0.1, recP);
-      pose.frontUpperArm = inStartup ? lerp(0.4, -0.95, startupP) : lerp(1.62, 0.7, recP);
-      pose.frontForearm = inStartup ? lerp(1.7, -0.35, startupP) : lerp(1.58, 1.8, recP);
+      pose.torsoTilt = inStartup ? lerp(0.0, -0.36, startupP) : lerp(0.42, 0.1, recP);
+      pose.frontUpperArm = inStartup ? lerp(0.4, -1.05, startupP) : lerp(1.64, 0.7, recP);
+      pose.frontForearm = inStartup ? lerp(1.7, -0.4, startupP) : lerp(1.58, 1.8, recP);
       pose.backUpperArm = inStartup ? 0.9 : -0.95;
       pose.backForearm = inStartup ? 2.1 : -0.55;
       pose.frontThigh = 0.56;
@@ -392,8 +461,8 @@ export function evaluateRigPose(f: FighterState, time: number): RigPoseAngles {
     } else if (f.move === 'sweep') {
       pose.pelvisDrop = 28;
       pose.torsoTilt = -0.36;
-      pose.frontThigh = lerp(0.65, 1.58, Math.max(0, ext));
-      pose.frontShin = lerp(-0.6, 1.54, Math.max(0, ext));
+      pose.frontThigh = lerp(0.65, 1.58, Math.max(0, snap));
+      pose.frontShin = lerp(-0.6, 1.54, Math.max(0, snap));
       pose.backThigh = -0.55;
       pose.backShin = -1.35;
       pose.frontUpperArm = -0.7;
@@ -836,6 +905,51 @@ export function buildFighterRigQuads(
       hitFlash: 0,
       sickMix: 0,
       emissive: isParry ? 1.25 : 0.4,
+      zapPulse: 0,
+    });
+  }
+
+  // 11. Expressive Comic Face/Head FX: spinning dizzy stars on stun/KO + Super eye flares!
+  if (f.action === 'hitstun' || f.action === 'knockdown' || f.action === 'ko') {
+    for (let s = 0; s < 3; s++) {
+      const ang = time * 6.5 + (s * Math.PI * 2) / 3;
+      cmds.push({
+        key: 'dizzyStar',
+        cx: headCenter.x + Math.cos(ang) * 32,
+        cy: headCenter.y - 34 + Math.sin(ang) * 9,
+        w: 18,
+        h: 18,
+        rot: time * 5 + s,
+        flipX: 1,
+        zDepth: 0.18,
+        r: 1,
+        g: s === 1 ? 0.35 : 0.95,
+        b: s === 1 ? 0.8 : 0.25,
+        a: 0.95,
+        hitFlash: 0,
+        sickMix: 0,
+        emissive: 1.1,
+        zapPulse: 0,
+      });
+    }
+  } else if (f.action === 'attack' && f.move === 'super' && (f.id === 'jenkins' || f.id === 'guyborg')) {
+    const isJenkins = f.id === 'jenkins';
+    cmds.push({
+      key: 'softGlow',
+      cx: headCenter.x + dir * 12,
+      cy: headCenter.y - 4,
+      w: 44,
+      h: 22,
+      rot: 0,
+      flipX: dir,
+      zDepth: 0.19,
+      r: isJenkins ? 1.0 : 0.1,
+      g: isJenkins ? 0.14 : 1.0,
+      b: isJenkins ? 0.58 : 0.92,
+      a: 0.95,
+      hitFlash: 0,
+      sickMix: 0,
+      emissive: 1.8,
       zapPulse: 0,
     });
   }

@@ -1,5 +1,6 @@
 import { isFighterId } from './roster';
-import type { FighterId, PlayerSlot } from './types';
+import { isStageId } from './stages';
+import { MAX_INPUT_MASK, type FighterId, type PlayerSlot, type StageId } from './types';
 
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 4;
@@ -19,6 +20,7 @@ export function isValidRoomCode(code: string): boolean {
 export interface RoomSnapshot {
   code: string;
   phase: 'lobby' | 'fighting' | 'match_over';
+  stageId: StageId;
   connected: [boolean, boolean];
   fighters: [FighterId, FighterId];
   ready: [boolean, boolean];
@@ -29,6 +31,7 @@ export interface RoomSnapshot {
 
 export type ClientMessage =
   | { type: 'select_fighter'; fighterId: FighterId }
+  | { type: 'select_stage'; stageId: StageId }
   | { type: 'set_ready'; ready: boolean }
   | { type: 'input_delta'; tick: number; masks: readonly number[] }
   | { type: 'ping'; clientTime: number }
@@ -41,6 +44,7 @@ export type ServerMessage =
   | {
       type: 'match_start';
       seed: number;
+      stageId: StageId;
       fighters: [FighterId, FighterId];
       startDelayMs: number;
     }
@@ -63,6 +67,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (!isFighterId(rec['fighterId'])) return null;
       return { type: 'select_fighter', fighterId: rec['fighterId'] };
     }
+    case 'select_stage': {
+      if (!isStageId(rec['stageId'])) return null;
+      return { type: 'select_stage', stageId: rec['stageId'] };
+    }
     case 'set_ready': {
       if (typeof rec['ready'] !== 'boolean') return null;
       return { type: 'set_ready', ready: rec['ready'] };
@@ -74,7 +82,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (!Array.isArray(masks) || masks.length === 0 || masks.length > 8) return null;
       const clean: number[] = [];
       for (const m of masks) {
-        if (typeof m !== 'number' || !Number.isInteger(m) || m < 0 || m > 511) return null;
+        if (typeof m !== 'number' || !Number.isInteger(m) || m < 0 || m > MAX_INPUT_MASK) {
+          return null;
+        }
         clean.push(m);
       }
       return { type: 'input_delta', tick, masks: clean };

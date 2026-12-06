@@ -9,6 +9,7 @@ import {
   type GameMode,
   type MatchState,
   type PlayerSlot,
+  type StageId,
   type TickEvent,
 } from '../shared/types';
 import { AudioManager } from './audio/AudioManager';
@@ -45,7 +46,7 @@ export class GameController {
 
   private mode: GameMode = 'cpu';
   private inMatch = false;
-  private matchState: MatchState = createMatchState('jenkins', 'd-rock', 2026);
+  private matchState: MatchState = createMatchState('jenkins', 'd-rock', 2026, 'main-bar', true);
   private cpu: CpuController | null = null;
   private cpuDifficulty: CpuDifficulty = 'buzzed';
   private rollback: RollbackController | null = null;
@@ -114,8 +115,8 @@ export class GameController {
           );
         }
       },
-      onMatchStart: (seed, fighters, startDelayMs) => {
-        this.startOnlineMatch(seed, fighters, startDelayMs);
+      onMatchStart: (seed, stageId, fighters, startDelayMs) => {
+        this.startOnlineMatch(seed, stageId, fighters, startDelayMs);
       },
       onRemoteInput: (_slot, tick, masks) => {
         if (!this.rollback) return;
@@ -143,12 +144,15 @@ export class GameController {
 
     this.lobby = new LobbyOverlay(
       {
-        onStartLocal: (mode, p1, p2, diff) => this.startLocalMatch(mode, p1, p2, diff),
+        onStartLocal: (mode, p1, p2, stageId, diff) =>
+          this.startLocalMatch(mode, p1, p2, stageId, diff),
         onCreateRoom: () => void this.handleCreateRoom(),
         onJoinRoom: (code) => this.handleJoinRoom(code),
         onLeaveRoom: () => this.handleLeaveRoom(),
         onOnlineSelectFighter: (fighterId) =>
           this.roomClient.send({ type: 'select_fighter', fighterId }),
+        onOnlineSelectStage: (stageId) =>
+          this.roomClient.send({ type: 'select_stage', stageId }),
         onOnlineToggleReady: () => {
           if (!this.onlineRoom || this.onlineRole === null) return;
           const next = !this.onlineRoom.ready[this.onlineRole];
@@ -168,9 +172,10 @@ export class GameController {
           }
           return next;
         },
-        onPreviewSelect: (p1, p2) => {
+        onPreviewSelect: (p1, p2, stageId) => {
           if (!this.inMatch) {
-            this.matchState = createMatchState(p1, p2, 2026);
+            this.matchState = createMatchState(p1, p2, 2026, stageId, true);
+            this.audio.setStageTheme(stageId);
           }
         },
         onUserGesture: onGesture,
@@ -263,6 +268,7 @@ export class GameController {
     mode: 'cpu' | 'local2p',
     p1: FighterId,
     p2: FighterId,
+    stageId: StageId,
     difficulty: CpuDifficulty,
   ): void {
     this.mode = mode;
@@ -274,19 +280,23 @@ export class GameController {
     this.matchStartCountdownMs = 0;
 
     const seed = (Date.now() & 0xffffffff) >>> 0;
-    this.matchState = createMatchState(p1, p2, seed);
+    this.matchState = createMatchState(p1, p2, seed, stageId, false);
     this.cpu = mode === 'cpu' ? new CpuController(difficulty, seed ^ 0x55aa) : null;
     this.camera.reset();
+    this.renderer.ghosts.clear();
+    this.hud.clearCallouts();
 
     this.lobby.setInMatch(true, mode);
     this.lobby.hidePostMatch();
     this.touchPad.setVisible(mode === 'cpu');
+    this.audio.setStageTheme(stageId);
     this.audio.setMusicMode('fight');
     this.audio.playRoundBell();
   }
 
   private startOnlineMatch(
     seed: number,
+    stageId: StageId,
     fighters: [FighterId, FighterId],
     startDelayMs: number,
   ): void {
@@ -300,13 +310,23 @@ export class GameController {
     this.ticksSinceLastNetSend = 0;
     this.matchStartCountdownMs = startDelayMs;
 
-    this.rollback = new RollbackController(fighters[0], fighters[1], seed, this.onlineRole);
+    this.rollback = new RollbackController(
+      fighters[0],
+      fighters[1],
+      seed,
+      this.onlineRole,
+      stageId,
+      false,
+    );
     this.matchState = this.rollback.getState();
     this.camera.reset();
+    this.renderer.ghosts.clear();
+    this.hud.clearCallouts();
 
     this.lobby.setInMatch(true, 'online');
     this.lobby.hidePostMatch();
     this.touchPad.setVisible(true);
+    this.audio.setStageTheme(stageId);
     this.audio.setMusicMode('fight');
     this.audio.playRoundBell();
   }
@@ -320,6 +340,7 @@ export class GameController {
       this.mode,
       this.matchState.fighters[0].id,
       this.matchState.fighters[1].id,
+      this.matchState.stageId,
       this.cpuDifficulty,
     );
   }
@@ -364,10 +385,17 @@ export class GameController {
       this.matchState.fighters[1].actionTick++;
     }
 
-    // Continuous vomit droplets while a knocked-out fighter tumbles!
+    // Continuous vomit droplets on KO & arcade ghost trails during Dash / Special / Super!
     for (const f of this.matchState.fighters) {
       if (f.action === 'ko' && f.koVomitTicks > 0 && Math.random() < 0.35) {
         this.particles.spawnVomitStream(f.x, f.y + 88, f.facing, 2);
+      }
+      const isGhostState =
+        f.action === 'dash' ||
+        f.action === 'backdash' ||
+        (f.action === 'attack' && (f.move === 'special' || f.move === 'super'));
+      if (this.inMatch && isGhostState && this.matchState.tick % 3 === 0) {
+        this.renderer.spawnFighterGhost(f, this.elapsedTime);
       }
     }
 
@@ -400,7 +428,14 @@ export class GameController {
           ? 'SYNCING BARROOM CLOCK...'
           : null;
 
-    this.renderer.render(this.matchState, this.camera, this.particles, this.elapsedTime);
+    this.renderer.render(
+      this.matchState,
+      this.camera,
+      this.particles,
+      this.elapsedTime,
+      frameDt,
+      this.audio.getBeatPulse(),
+    );
     if (this.inMatch) {
       this.hud.render(this.matchState, this.renderer.atlas, frameDt, this.elapsedTime, statusBanner);
     } else {
@@ -466,13 +501,45 @@ export class GameController {
           }
           break;
         }
+        case 'dash': {
+          this.audio.playDash(ev.backdash);
+          this.particles.spawnFloorDust(ev.x, 12);
+          this.renderer.spawnFighterGhost(this.matchState.fighters[ev.slot], this.elapsedTime);
+          break;
+        }
+        case 'throw': {
+          this.audio.playHit(true, false);
+          this.audio.playCrowdCheer(false);
+          this.renderer.triggerCrowdHype(0.9);
+          this.hud.spawnCallout('COLLAR TOSS!', ev.x, ev.y + 30, '#00f6ff', 1.15);
+          this.camera.addImpact(ev.x, ev.y, 0.48, 0.4, 0.55);
+          break;
+        }
+        case 'wall_bounce': {
+          this.audio.playWallBounce();
+          this.audio.playCrowdCheer(true);
+          this.renderer.triggerCrowdHype(1.3);
+          this.particles.spawnHitSparks(ev.x, ev.y, [1.0, 0.85, 0.2], 24, 380);
+          this.hud.spawnCallout('WALL BOUNCE!', ev.x, ev.y + 34, '#ffbe2e', 1.25);
+          this.camera.addImpact(ev.x, ev.y, 0.65, 0.6, 0.78, [1.0, 0.78, 0.2]);
+          break;
+        }
+        case 'jukebox_smash': {
+          this.audio.playRecordScratch();
+          this.particles.spawnGlassShatter(ev.x, ev.y, 26);
+          this.hud.spawnCallout('JUKEBOX SMASH!', ev.x + 70, ev.y + 60, '#ff2a85', 1.15);
+          break;
+        }
         case 'special':
           this.audio.playLuhVocal(ev.fighterId, 'stressed');
           this.particles.spawnHitSparks(ev.x, ev.y, [0.05, 0.94, 1.0], 14, 240);
+          this.renderer.spawnFighterGhost(this.matchState.fighters[ev.slot], this.elapsedTime);
           break;
         case 'super':
           this.audio.playLuhVocal(ev.fighterId, 'crash');
-          this.camera.addImpact(ev.x, ev.y, 0.55, 0.6, 0.85, [1.0, 0.25, 0.72]);
+          this.audio.playCrowdCheer(true);
+          this.renderer.triggerCrowdHype(1.5);
+          this.camera.addImpact(ev.x, ev.y, 0.6, 0.65, 0.9, [1.0, 0.25, 0.72]);
           this.particles.spawnHitSparks(ev.x, ev.y, [1.0, 0.8, 0.2], 28, 380);
           break;
         case 'hit': {
@@ -483,6 +550,13 @@ export class GameController {
             def.id,
             ev.superMove ? 'crash' : ev.heavy || lowHp ? 'stressed' : 'light',
           );
+          if (ev.counter) {
+            this.hud.spawnCallout('COUNTER!', ev.x, ev.y + 24, '#ff3a66', 1.2);
+          } else if (ev.comboStep === 2) {
+            this.hud.spawnCallout('UPPERCUT!', ev.x, ev.y + 24, '#00f6ff', 1.05);
+          } else if (ev.heavy) {
+            this.renderer.triggerCrowdHype(0.65);
+          }
           this.particles.spawnHitSparks(
             ev.x,
             ev.y,
@@ -506,6 +580,9 @@ export class GameController {
           break;
         case 'parry':
           this.audio.playParry();
+          this.audio.playCrowdCheer(false);
+          this.renderer.triggerCrowdHype(1.1);
+          this.hud.spawnCallout('PARRY!', ev.x, ev.y + 26, '#00f6ff', 1.25);
           this.particles.spawnHitSparks(ev.x, ev.y, [0.05, 0.98, 1.0], 24, 340);
           this.camera.addImpact(ev.x, ev.y, 0.32, 0.55, 0.72, [0.05, 0.95, 1.0]);
           break;

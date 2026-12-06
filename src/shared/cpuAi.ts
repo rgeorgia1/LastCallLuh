@@ -1,6 +1,7 @@
 import { nextFloat } from './prng';
 import {
   INPUT_BLOCK,
+  INPUT_DASH,
   INPUT_DOWN,
   INPUT_HEAVY,
   INPUT_LEFT,
@@ -8,6 +9,7 @@ import {
   INPUT_RIGHT,
   INPUT_SPECIAL,
   INPUT_SUPER,
+  INPUT_THROW,
   INPUT_UP,
   type CpuDifficulty,
   type MatchState,
@@ -108,9 +110,10 @@ export class CpuController {
       }
     }
 
-    // Release attack buttons after 1 tick so rising-edge inputs stay crisp
+    // Release attack/dash/throw buttons after 1 tick so rising-edge inputs stay crisp
     const strippedMask =
-      this.cachedMask & ~(INPUT_LIGHT | INPUT_HEAVY | INPUT_SPECIAL | INPUT_SUPER | INPUT_UP);
+      this.cachedMask &
+      ~(INPUT_LIGHT | INPUT_HEAVY | INPUT_SPECIAL | INPUT_SUPER | INPUT_UP | INPUT_DASH | INPUT_THROW);
 
     if (this.holdTicks > 0) {
       this.holdTicks--;
@@ -132,32 +135,40 @@ export class CpuController {
       return this.cachedMask;
     }
 
-    // Close range brawl
+    // Close range brawl (includes Barroom Collar Throw against turtles!)
     if (dist < 105) {
+      if (foe.action === 'block' && this.rand() < 0.45) {
+        this.cachedMask = INPUT_THROW;
+        return this.cachedMask;
+      }
       const r = this.rand();
-      if (r < 0.36) {
+      if (r < 0.34) {
         this.cachedMask = this.rand() < 0.35 ? INPUT_DOWN | INPUT_LIGHT : INPUT_LIGHT;
-      } else if (r < 0.62) {
+      } else if (r < 0.58) {
         this.cachedMask = this.rand() < 0.4 ? INPUT_DOWN | INPUT_HEAVY : INPUT_HEAVY;
-      } else if (r < 0.62 + tune.specialChance * 0.5 && me.specialCooldown === 0) {
+      } else if (r < 0.68) {
+        this.cachedMask = INPUT_THROW;
+      } else if (r < 0.68 + tune.specialChance * 0.4 && me.specialCooldown === 0) {
         this.cachedMask = INPUT_SPECIAL;
-      } else if (r < 0.85) {
+      } else if (r < 0.88) {
         this.cachedMask = INPUT_BLOCK;
       } else {
-        this.cachedMask = away | INPUT_UP;
+        this.cachedMask = away | INPUT_DASH;
       }
       return this.cachedMask;
     }
 
-    // Mid range footsies & specials
+    // Mid range footsies, dashes & specials
     if (dist < 260) {
       const r = this.rand();
       if (r < tune.specialChance && me.specialCooldown === 0) {
         this.cachedMask = INPUT_SPECIAL;
+      } else if (r < tune.aggression * 0.4 && me.dashCooldown === 0) {
+        this.cachedMask = toward | INPUT_DASH;
       } else if (r < tune.aggression) {
         this.cachedMask = this.rand() < 0.16 ? toward | INPUT_UP : toward;
       } else if (r < 0.88) {
-        this.cachedMask = INPUT_HEAVY;
+        this.cachedMask = toward | INPUT_HEAVY;
       } else {
         this.cachedMask = away;
       }

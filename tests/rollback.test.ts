@@ -6,9 +6,9 @@ import { INPUT_HEAVY, INPUT_LEFT, INPUT_LIGHT, INPUT_RIGHT, INPUT_SPECIAL } from
 describe('RollbackController deterministic resimulation', () => {
   it('converges identically to zero-latency ground truth when remote inputs arrive 5 ticks late', () => {
     const seed = 424242;
-    const truth = createMatchState('jenkins', 'd-rock', seed);
-    const p1Net = new RollbackController('jenkins', 'd-rock', seed, 0);
-    const p2Net = new RollbackController('jenkins', 'd-rock', seed, 1);
+    const truth = createMatchState('jenkins', 'd-rock', seed, 'main-bar', true);
+    const p1Net = new RollbackController('jenkins', 'd-rock', seed, 0, 'main-bar', true);
+    const p2Net = new RollbackController('jenkins', 'd-rock', seed, 1, 'main-bar', true);
 
     const p1History: number[] = [];
     const p2History: number[] = [];

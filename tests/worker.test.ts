@@ -22,6 +22,11 @@ describe('Online room-code & WebSocket protocol validation', () => {
       fighterId: 'jenkins',
     });
     expect(parseClientMessage('{"type":"select_fighter","fighterId":"hacker"}')).toBeNull();
+    expect(parseClientMessage('{"type":"select_stage","stageId":"pool-hall"}')).toEqual({
+      type: 'select_stage',
+      stageId: 'pool-hall',
+    });
+    expect(parseClientMessage('{"type":"select_stage","stageId":"moon-base"}')).toBeNull();
 
     expect(parseClientMessage('{"type":"input_delta","tick":42,"masks":[16,17,0]}')).toEqual({
       type: 'input_delta',

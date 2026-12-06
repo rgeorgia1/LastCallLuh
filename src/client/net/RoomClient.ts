@@ -4,12 +4,17 @@ import {
   type RoomSnapshot,
   type ServerMessage,
 } from '../../shared/protocol';
-import type { FighterId, PlayerSlot } from '../../shared/types';
+import type { FighterId, PlayerSlot, StageId } from '../../shared/types';
 
 export interface RoomClientHandlers {
   onWelcome: (role: PlayerSlot, room: RoomSnapshot) => void;
   onRoomUpdate: (room: RoomSnapshot) => void;
-  onMatchStart: (seed: number, fighters: [FighterId, FighterId], startDelayMs: number) => void;
+  onMatchStart: (
+    seed: number,
+    stageId: StageId,
+    fighters: [FighterId, FighterId],
+    startDelayMs: number,
+  ) => void;
   onRemoteInput: (slot: PlayerSlot, tick: number, masks: readonly number[]) => void;
   onPeerDisconnected: (slot: PlayerSlot) => void;
   onStatus: (text: string) => void;
@@ -71,7 +76,7 @@ export class RoomClient {
           this.handlers.onRoomUpdate(msg.room);
           break;
         case 'match_start':
-          this.handlers.onMatchStart(msg.seed, msg.fighters, msg.startDelayMs);
+          this.handlers.onMatchStart(msg.seed, msg.stageId, msg.fighters, msg.startDelayMs);
           break;
         case 'remote_input':
           this.handlers.onRemoteInput(msg.slot, msg.tick, msg.masks);

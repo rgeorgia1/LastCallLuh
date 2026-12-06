@@ -10,6 +10,7 @@ import {
   FIGHT_LEAD_PATTERN,
   getModeBpm,
   midiToHz,
+  STAGE_TRACKS,
 } from '../src/client/audio/SynthwaveMusicEngine';
 
 describe('AudioManager & SynthwaveMusicEngine math', () => {
@@ -28,12 +29,17 @@ describe('AudioManager & SynthwaveMusicEngine math', () => {
     }
   });
 
-  it('converts MIDI notes accurately and keeps 4-bar synthwave fight patterns aligned', () => {
+  it('converts MIDI notes accurately and keeps all 3 8-bar (128-step) stage soundtracks aligned', () => {
     expect(midiToHz(69)).toBeCloseTo(440, 5);
     expect(midiToHz(57)).toBeCloseTo(220, 5);
-    expect(FIGHT_BASS_PATTERN.length).toBe(64);
-    expect(FIGHT_LEAD_PATTERN.length).toBe(64);
-    expect(getModeBpm('lobby')).toBeLessThan(getModeBpm('fight'));
-    expect(getModeBpm('fight')).toBeLessThan(getModeBpm('overdrive'));
+    expect(FIGHT_BASS_PATTERN.length).toBe(128);
+    expect(FIGHT_LEAD_PATTERN.length).toBe(128);
+    for (const track of Object.values(STAGE_TRACKS)) {
+      expect(track.bass.length).toBe(128);
+      expect(track.lead.length).toBe(128);
+      expect(track.arps.length).toBe(8);
+      expect(getModeBpm('lobby', track.id)).toBeLessThan(getModeBpm('fight', track.id));
+      expect(getModeBpm('fight', track.id)).toBeLessThan(getModeBpm('overdrive', track.id));
+    }
   });
 });

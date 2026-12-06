@@ -278,7 +278,7 @@ export class GameController {
     this.cpu = mode === 'cpu' ? new CpuController(difficulty, seed ^ 0x55aa) : null;
     this.camera.reset();
 
-    this.lobby.setInMatch(true);
+    this.lobby.setInMatch(true, mode);
     this.lobby.hidePostMatch();
     this.touchPad.setVisible(mode === 'cpu');
     this.audio.setMusicMode('fight');
@@ -304,7 +304,7 @@ export class GameController {
     this.matchState = this.rollback.getState();
     this.camera.reset();
 
-    this.lobby.setInMatch(true);
+    this.lobby.setInMatch(true, 'online');
     this.lobby.hidePostMatch();
     this.touchPad.setVisible(true);
     this.audio.setMusicMode('fight');
@@ -371,10 +371,12 @@ export class GameController {
       }
     }
 
-    // Update TouchPad Super button glow state
+    // Update TouchPad & desktop keycap Super glow state
     const localSlot: PlayerSlot =
       this.mode === 'online' && this.onlineRole !== null ? this.onlineRole : 0;
-    this.touchPad.setSuperReady(this.matchState.fighters[localSlot].meter >= 100);
+    const superReady = this.matchState.fighters[localSlot].meter >= 100;
+    this.touchPad.setSuperReady(superReady);
+    this.lobby.setSuperReady(superReady);
 
     // Dynamic Synthwave Overdrive music ramp when low HP (<30%) or Round 3 / Sudden Death!
     if (this.inMatch && this.matchState.phase === 'fighting') {

@@ -11,9 +11,21 @@ export type SpriteKey =
   | 'jukebox'
   | 'keg'
   | 'barstool'
-  | 'torso'
-  | 'arm'
-  | 'leg'
+  | 'torso_jenkins'
+  | 'torso_d-rock'
+  | 'torso_doinsumfn'
+  | 'torso_guyborg'
+  | 'torso_ape'
+  | 'neck'
+  | 'pelvis'
+  | 'upperArm'
+  | 'forearmFist'
+  | 'forearmCyber'
+  | 'forearmApe'
+  | 'thigh'
+  | 'shinBoot'
+  | 'shinSneaker'
+  | 'shinApe'
   | 'tie'
   | 'head_jenkins'
   | 'head_d-rock'
@@ -42,7 +54,7 @@ export interface AtlasRegion {
 }
 
 export const ATLAS_WIDTH = 2048;
-export const ATLAS_HEIGHT = 1024;
+export const ATLAS_HEIGHT = 2048;
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
@@ -52,9 +64,9 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
 }
 
 /**
- * Bakes all dive-bar backdrops, props, articulated fighter limbs, projectiles,
- * and stylized 160x160 buddy heads into ONE diffuse atlas + ONE paired 3D normal/specular
- * atlas so WebGL2 never stalls on per-frame texImage2D uploads.
+ * Bakes all dive-bar backdrops, props, 5 unique fighter outfits, articulated
+ * 2-bone limb segments, projectiles, and 160x160 buddy heads into ONE 2048x2048
+ * diffuse atlas + ONE paired 3D normal/specular atlas (zero per-frame texImage2D stalls).
  */
 export class AtlasBaker {
   public readonly diffuseCanvas: HTMLCanvasElement;
@@ -71,7 +83,6 @@ export class AtlasBaker {
     [this.diffuseCanvas, this.diffCtx] = makeCanvas(ATLAS_WIDTH, ATLAS_HEIGHT);
     [this.normalCanvas, this.normCtx] = makeCanvas(ATLAS_WIDTH, ATLAS_HEIGHT);
 
-    // Fill neutral normal background (0.5, 0.5, 1.0, 0)
     this.normCtx.fillStyle = 'rgb(128, 128, 255)';
     this.normCtx.fillRect(0, 0, ATLAS_WIDTH, ATLAS_HEIGHT);
 
@@ -100,7 +111,6 @@ export class AtlasBaker {
     const normImg = new ImageData(new Uint8ClampedArray(normBytes), w, h);
     this.normCtx.putImageData(normImg, x, y);
 
-    // Half-pixel UV inset prevents atlas bleeding under bilinear filtering
     this.regions[key] = {
       x,
       y,
@@ -114,7 +124,7 @@ export class AtlasBaker {
   }
 
   private bakeAllSprites(): void {
-    // Row 1: Wide backdrops (y = 0..420)
+    // Row 1: Wide backdrops (y = 4..440)
     this.pack('skyWindow', 4, 4, 960, 260, (ctx, w, h) => this.drawSkyWindow(ctx, w, h), {
       detailStrength: 0.2,
       bevelStrength: 0.0,
@@ -194,11 +204,8 @@ export class AtlasBaker {
         160,
         160,
         (ctx, w, h) => {
-          if (key === 'head_ape') {
-            this.drawApeHead(ctx, w, h);
-          } else {
-            this.drawPlaceholderHead(ctx, w, h, i);
-          }
+          if (key === 'head_ape') this.drawApeHead(ctx, w, h);
+          else this.drawPlaceholderHead(ctx, w, h, i);
         },
         {
           detailStrength: 1.45,
@@ -209,82 +216,99 @@ export class AtlasBaker {
       );
     }
 
-    // Modular articulated fighter body parts (white/shaded neutral so tinted per fighter!)
-    this.pack('torso', 864, 556, 96, 118, (ctx, w, h) => this.drawTorso(ctx, w, h), {
-      detailStrength: 1.6,
+    // Row 4: 5 Bespoke Unique Fighter Outfits (128x140 each, y = 736..884)
+    const torsoNorm: Partial<NormalBakeOptions> = {
+      detailStrength: 1.65,
       bevelStrength: 2.8,
       domeStrength: 0.65,
-      baseSpecular: 0.42,
+      baseSpecular: 0.44,
+    };
+    this.pack('torso_jenkins', 8, 736, 128, 140, (c, w, h) => this.drawTorsoJenkins(c, w, h), torsoNorm);
+    this.pack('torso_d-rock', 144, 736, 128, 140, (c, w, h) => this.drawTorsoDRock(c, w, h), torsoNorm);
+    this.pack('torso_doinsumfn', 280, 736, 144, 144, (c, w, h) => this.drawTorsoDoinSumfn(c, w, h), torsoNorm);
+    this.pack('torso_guyborg', 432, 736, 132, 140, (c, w, h) => this.drawTorsoGuyborg(c, w, h), {
+      ...torsoNorm,
+      baseSpecular: 0.78,
     });
-    this.pack('arm', 968, 556, 56, 96, (ctx, w, h) => this.drawArmFist(ctx, w, h), {
+    this.pack('torso_ape', 572, 736, 136, 140, (c, w, h) => this.drawTorsoApe(c, w, h), torsoNorm);
+
+    // Row 5: Connected Multi-Bone Articulated Limb Segments & Joints (y = 896..1040)
+    const limbNorm: Partial<NormalBakeOptions> = {
       detailStrength: 1.4,
       bevelStrength: 2.8,
       domeStrength: 0.72,
       baseSpecular: 0.46,
+    };
+    this.pack('neck', 8, 896, 48, 48, (c, w, h) => this.drawNeck(c, w, h), limbNorm);
+    this.pack('pelvis', 64, 896, 96, 56, (c, w, h) => this.drawPelvis(c, w, h), limbNorm);
+    this.pack('upperArm', 168, 896, 48, 76, (c, w, h) => this.drawUpperArm(c, w, h), limbNorm);
+    this.pack('forearmFist', 224, 896, 56, 88, (c, w, h) => this.drawForearmFist(c, w, h), limbNorm);
+    this.pack('forearmCyber', 288, 896, 56, 88, (c, w, h) => this.drawForearmCyber(c, w, h), {
+      ...limbNorm,
+      baseSpecular: 0.9,
     });
-    this.pack('leg', 1030, 556, 58, 96, (ctx, w, h) => this.drawLegBoot(ctx, w, h), {
-      detailStrength: 1.4,
-      bevelStrength: 2.8,
-      domeStrength: 0.68,
-      baseSpecular: 0.48,
-    });
-    this.pack('tie', 1094, 556, 36, 76, (ctx, w, h) => this.drawTie(ctx, w, h), {
+    this.pack('forearmApe', 352, 896, 62, 92, (c, w, h) => this.drawForearmApe(c, w, h), limbNorm);
+    this.pack('thigh', 424, 896, 52, 80, (c, w, h) => this.drawThigh(c, w, h), limbNorm);
+    this.pack('shinBoot', 484, 896, 64, 88, (c, w, h) => this.drawShinBoot(c, w, h), limbNorm);
+    this.pack('shinSneaker', 556, 896, 64, 88, (c, w, h) => this.drawShinSneaker(c, w, h), limbNorm);
+    this.pack('shinApe', 628, 896, 64, 88, (c, w, h) => this.drawShinApe(c, w, h), limbNorm);
+    this.pack('tie', 700, 896, 36, 76, (c, w, h) => this.drawTie(c, w, h), {
       detailStrength: 1.1,
       bevelStrength: 1.8,
       domeStrength: 0.3,
       baseSpecular: 0.55,
     });
 
-    // Signature Projectiles & FX (y = 732..960)
-    this.pack('proj_hat', 8, 732, 96, 64, (ctx, w, h) => this.drawTruckerHat(ctx, w, h), {
+    // Row 6: Signature Projectiles & FX (y = 1056..1260)
+    this.pack('proj_hat', 8, 1056, 96, 64, (ctx, w, h) => this.drawTruckerHat(ctx, w, h), {
       detailStrength: 1.5,
       bevelStrength: 2.4,
       domeStrength: 0.6,
       baseSpecular: 0.45,
     });
-    this.pack('proj_bottle', 112, 732, 56, 96, (ctx, w, h) => this.drawNeonBottle(ctx, w, h), {
+    this.pack('proj_bottle', 112, 1056, 56, 96, (ctx, w, h) => this.drawNeonBottle(ctx, w, h), {
       detailStrength: 1.4,
       bevelStrength: 2.6,
       domeStrength: 0.7,
       baseSpecular: 0.95,
     });
-    this.pack('proj_puddle', 176, 732, 160, 48, (ctx, w, h) => this.drawPuddle(ctx, w, h), {
+    this.pack('proj_puddle', 176, 1056, 160, 48, (ctx, w, h) => this.drawPuddle(ctx, w, h), {
       detailStrength: 1.2,
       bevelStrength: 1.4,
       domeStrength: 0.1,
       baseSpecular: 0.95,
     });
-    this.pack('proj_vomit', 344, 732, 96, 72, (ctx, w, h) => this.drawVomitBlob(ctx, w, h), {
+    this.pack('proj_vomit', 344, 1056, 96, 72, (ctx, w, h) => this.drawVomitBlob(ctx, w, h), {
       detailStrength: 1.6,
       bevelStrength: 2.5,
       domeStrength: 0.75,
       baseSpecular: 0.92,
     });
-    this.pack('proj_laser', 448, 732, 320, 64, (ctx, w, h) => this.drawLaserBeam(ctx, w, h), {
+    this.pack('proj_laser', 448, 1056, 320, 64, (ctx, w, h) => this.drawLaserBeam(ctx, w, h), {
       detailStrength: 0.2,
       bevelStrength: 0.5,
       domeStrength: 0.2,
       baseSpecular: 1.0,
     });
-    this.pack('proj_shockwave', 776, 732, 140, 140, (ctx, w, h) => this.drawShockwave(ctx, w, h), {
+    this.pack('proj_shockwave', 776, 1056, 140, 140, (ctx, w, h) => this.drawShockwave(ctx, w, h), {
       detailStrength: 1.0,
       bevelStrength: 1.4,
       domeStrength: 0.4,
       baseSpecular: 1.0,
     });
-    this.pack('fistSwing', 924, 732, 128, 96, (ctx, w, h) => this.drawFistSwing(ctx, w, h), {
+    this.pack('fistSwing', 924, 1056, 128, 96, (ctx, w, h) => this.drawFistSwing(ctx, w, h), {
       detailStrength: 0.3,
       bevelStrength: 0.5,
       domeStrength: 0.1,
       baseSpecular: 0.9,
     });
-    this.pack('softGlow', 1060, 732, 64, 64, (ctx, w, h) => this.drawSoftGlow(ctx, w, h), {
+    this.pack('softGlow', 1060, 1056, 64, 64, (ctx, w, h) => this.drawSoftGlow(ctx, w, h), {
       detailStrength: 0.0,
       bevelStrength: 0.2,
       domeStrength: 0.2,
       baseSpecular: 0.2,
     });
-    this.pack('glassShard', 1132, 732, 48, 48, (ctx, w, h) => this.drawGlassShard(ctx, w, h), {
+    this.pack('glassShard', 1132, 1056, 48, 48, (ctx, w, h) => this.drawGlassShard(ctx, w, h), {
       detailStrength: 1.5,
       bevelStrength: 2.2,
       domeStrength: 0.4,
@@ -326,6 +350,380 @@ export class AtlasBaker {
     }
   }
 
+  // --- 5 UNIQUE FIGHTER OUTFITS ---
+
+  private drawTorsoJenkins(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Lean graphic dive-bar black tee + open hot-pink/plaid flannel cut-off vest
+    ctx.fillStyle = '#181024';
+    ctx.beginPath();
+    ctx.roundRect(22, 14, w - 44, h - 22, [24, 24, 14, 14]);
+    ctx.fill();
+
+    // Open sleeveless flannel vest panels with dark plaid stripes
+    const drawVestPanel = (x: number, pw: number): void => {
+      ctx.fillStyle = '#e6227a';
+      ctx.beginPath();
+      ctx.roundRect(x, 14, pw, h - 24, 12);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(20, 6, 32, 0.42)';
+      for (let py = 24; py < h - 16; py += 16) ctx.fillRect(x + 2, py, pw - 4, 5);
+      ctx.fillRect(x + pw * 0.42, 16, 5, h - 28);
+    };
+    drawVestPanel(18, 30);
+    drawVestPanel(w - 48, 30);
+
+    // Neon cyan lightning bolt graphic on black tee chest
+    ctx.fillStyle = '#00f6ff';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.54, 34);
+    ctx.lineTo(w * 0.41, 66);
+    ctx.lineTo(w * 0.51, 66);
+    ctx.lineTo(w * 0.45, 96);
+    ctx.lineTo(w * 0.61, 58);
+    ctx.lineTo(w * 0.51, 58);
+    ctx.closePath();
+    ctx.fill();
+
+    // Studded belt
+    ctx.fillStyle = '#130b1c';
+    ctx.fillRect(20, h - 26, w - 40, 14);
+    ctx.fillStyle = '#e8f4ff';
+    for (let sx = 28; sx < w - 28; sx += 14) ctx.fillRect(sx, h - 22, 6, 6);
+  }
+
+  private drawTorsoDRock(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Retro 80s synthwave track jacket (deep indigo + blazing cyan racing stripes + gold chain!)
+    const grad = ctx.createLinearGradient(16, 14, w - 16, h - 14);
+    grad.addColorStop(0, '#1d2d5c');
+    grad.addColorStop(0.5, '#151c3d');
+    grad.addColorStop(1, '#0e1129');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(18, 14, w - 36, h - 22, [28, 28, 16, 16]);
+    ctx.fill();
+
+    // Popped cyan collar
+    ctx.fillStyle = '#00e8ff';
+    ctx.beginPath();
+    ctx.roundRect(w * 0.3, 6, w * 0.4, 22, 8);
+    ctx.fill();
+
+    // White undershirt V-neck
+    ctx.fillStyle = '#f2f0ff';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.37, 18);
+    ctx.lineTo(w * 0.5, 58);
+    ctx.lineTo(w * 0.63, 18);
+    ctx.closePath();
+    ctx.fill();
+
+    // Gold chain hanging over chest!
+    ctx.strokeStyle = '#ffcb3d';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.arc(w * 0.5, 34, 18, 0.25, Math.PI - 0.25);
+    ctx.stroke();
+
+    // Cyan & amber vertical racing stripes on jacket sides
+    ctx.fillStyle = '#00f6ff';
+    ctx.fillRect(26, 28, 7, h - 54);
+    ctx.fillRect(w - 33, 28, 7, h - 54);
+    ctx.fillStyle = '#ffbe2e';
+    ctx.fillRect(35, 34, 4, h - 60);
+    ctx.fillRect(w - 39, 34, 4, h - 60);
+
+    // Ribbed waist cuff
+    ctx.fillStyle = '#00d2ff';
+    ctx.fillRect(20, h - 24, w - 40, 12);
+  }
+
+  private drawTorsoDoinSumfn(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Massive broad-shouldered padded dive-bar bomber jacket + heavyweight belt buckle
+    const grad = ctx.createLinearGradient(10, 10, w - 10, h - 10);
+    grad.addColorStop(0, '#ff6d32');
+    grad.addColorStop(0.5, '#c93818');
+    grad.addColorStop(1, '#6e1915');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(10, 14, w - 20, h - 20, [36, 36, 22, 22]);
+    ctx.fill();
+
+    // Dark charcoal bouncer hoodie chest center + zipper
+    ctx.fillStyle = '#241326';
+    ctx.beginPath();
+    ctx.roundRect(w * 0.29, 14, w * 0.42, h - 28, 12);
+    ctx.fill();
+    ctx.fillStyle = '#ffbe2e';
+    ctx.fillRect(w * 0.5 - 2, 20, 4, h - 42);
+
+    // Padded shoulder armor stripes
+    ctx.fillStyle = '#ff2a85';
+    ctx.fillRect(16, 30, 22, 10);
+    ctx.fillRect(w - 38, 30, 22, 10);
+
+    // Huge brass bar-bouncer championship belt!
+    ctx.fillStyle = '#1a0c18';
+    ctx.fillRect(12, h - 30, w - 24, 18);
+    ctx.fillStyle = '#ffd24c';
+    ctx.beginPath();
+    ctx.roundRect(w * 0.5 - 20, h - 32, 40, 22, 6);
+    ctx.fill();
+    ctx.fillStyle = '#ff2a85';
+    ctx.beginPath();
+    ctx.arc(w * 0.5, h - 21, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private drawTorsoGuyborg(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Half-man half-neon-jukebox armored cyber-vest with glowing arcade chest core!
+    const grad = ctx.createLinearGradient(12, 10, w - 12, h - 10);
+    grad.addColorStop(0, '#4f6d82');
+    grad.addColorStop(0.45, '#25384a');
+    grad.addColorStop(1, '#121c29');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(16, 14, w - 32, h - 22, [28, 28, 16, 16]);
+    ctx.fill();
+
+    // Chrome shoulder pauldron plates
+    ctx.fillStyle = '#9ac6d9';
+    ctx.beginPath();
+    ctx.roundRect(10, 14, 28, 28, 10);
+    ctx.roundRect(w - 38, 14, 28, 28, 10);
+    ctx.fill();
+
+    // Glowing cyan/mint arcade reactor core on chest
+    const core = ctx.createRadialGradient(w * 0.5, 56, 3, w * 0.5, 56, 22);
+    core.addColorStop(0, '#ffffff');
+    core.addColorStop(0.45, '#2eff9b');
+    core.addColorStop(1, 'rgba(0, 240, 255, 0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(w * 0.5, 56, 22, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Neon circuit traces running down torso
+    ctx.strokeStyle = '#00f6ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5 - 16, 56);
+    ctx.lineTo(w * 0.5 - 26, 84);
+    ctx.lineTo(w * 0.5 - 16, 104);
+    ctx.moveTo(w * 0.5 + 16, 56);
+    ctx.lineTo(w * 0.5 + 26, 84);
+    ctx.lineTo(w * 0.5 + 16, 104);
+    ctx.stroke();
+
+    // Utility cyber-belt
+    ctx.fillStyle = '#182433';
+    ctx.fillRect(18, h - 26, w - 36, 14);
+    ctx.fillStyle = '#2eff9b';
+    ctx.fillRect(w * 0.5 - 12, h - 23, 24, 8);
+  }
+
+  private drawTorsoApe(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Chunky shaggy purple-furred gorilla torso with warm belly patch (classic Luh tribute!)
+    ctx.fillStyle = '#3b2048';
+    ctx.beginPath();
+    ctx.roundRect(12, 12, w - 24, h - 18, [34, 34, 26, 26]);
+    ctx.fill();
+
+    // Shaggy shoulder fur tufts
+    ctx.fillStyle = '#532c66';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.5, 34, 48, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lighter fuzzy ape belly patch
+    const belly = ctx.createRadialGradient(w * 0.5, 76, 8, w * 0.5, 76, 38);
+    belly.addColorStop(0, '#96687a');
+    belly.addColorStop(1, '#5e3b4e');
+    ctx.fillStyle = belly;
+    ctx.beginPath();
+    ctx.ellipse(w * 0.5, 76, 34, 40, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Loosened white dress-shirt collar ring around neck
+    ctx.fillStyle = '#f4eefc';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.5, 18, 24, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // --- CONNECTED MULTI-BONE LIMB SEGMENTS ---
+
+  private drawNeck(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const grad = ctx.createLinearGradient(8, 0, w - 8, 0);
+    grad.addColorStop(0, '#f2c8b6');
+    grad.addColorStop(0.6, '#d19885');
+    grad.addColorStop(1, '#996459');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(10, 4, w - 20, h - 8, 12);
+    ctx.fill();
+  }
+
+  private drawPelvis(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Neutral shaded shorts/hips connector so thighs & torso join seamlessly with zero gaps!
+    const grad = ctx.createLinearGradient(8, 0, w - 8, h);
+    grad.addColorStop(0, '#ded6f0');
+    grad.addColorStop(0.55, '#a89bc4');
+    grad.addColorStop(1, '#685b85');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(8, 6, w - 16, h - 12, [14, 14, 20, 20]);
+    ctx.fill();
+  }
+
+  private drawUpperArm(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Rounded shoulder cap at top + tapered sleeve/bicep toward elbow joint
+    const grad = ctx.createLinearGradient(6, 0, w - 6, 0);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.55, '#ccc2e0');
+    grad.addColorStop(1, '#7d7099');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(8, 4, w - 16, h - 8, 16);
+    ctx.fill();
+  }
+
+  private drawForearmFist(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Neutral elbow-to-wrist forearm + skin-toned taped brawler fist
+    const armGrad = ctx.createLinearGradient(10, 0, w - 10, 0);
+    armGrad.addColorStop(0, '#f7d3c1');
+    armGrad.addColorStop(0.6, '#d9a48f');
+    armGrad.addColorStop(1, '#9c6a5b');
+    ctx.fillStyle = armGrad;
+    ctx.beginPath();
+    ctx.roundRect(14, 4, w - 28, h - 34, 13);
+    ctx.fill();
+
+    // White wrist athletic tape
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(11, h - 42, w - 22, 12, 5);
+    ctx.fill();
+
+    // Chunky clenched boxing/brawler fist with thumb bulge!
+    ctx.fillStyle = '#ffe0ce';
+    ctx.beginPath();
+    ctx.roundRect(7, h - 34, w - 14, 30, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(48, 22, 46, 0.5)';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    // Knuckle lines
+    ctx.beginPath();
+    ctx.moveTo(16, h - 18);
+    ctx.lineTo(w - 16, h - 18);
+    ctx.stroke();
+  }
+
+  private drawForearmCyber(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Guyborg's metallic chrome + glowing cyan servo fist!
+    const grad = ctx.createLinearGradient(8, 0, w - 8, 0);
+    grad.addColorStop(0, '#d8f4ff');
+    grad.addColorStop(0.5, '#6893a8');
+    grad.addColorStop(1, '#263f4f');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(12, 4, w - 24, h - 32, 11);
+    ctx.fill();
+
+    // Glowing cyan energy cuff
+    ctx.fillStyle = '#00f6ff';
+    ctx.fillRect(10, h - 42, w - 20, 8);
+
+    // Armored robotic gauntlet fist
+    ctx.fillStyle = '#a4d4e6';
+    ctx.beginPath();
+    ctx.roundRect(6, h - 35, w - 12, 31, 10);
+    ctx.fill();
+    ctx.fillStyle = '#2eff9b';
+    ctx.fillRect(13, h - 24, w - 26, 8);
+  }
+
+  private drawForearmApe(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Shaggy muscular purple gorilla forearm + big rosy-brown ape fist!
+    ctx.fillStyle = '#432452';
+    ctx.beginPath();
+    ctx.roundRect(10, 4, w - 20, h - 34, 15);
+    ctx.fill();
+    ctx.fillStyle = '#c99282';
+    ctx.beginPath();
+    ctx.roundRect(6, h - 38, w - 12, 34, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(35, 14, 42, 0.55)';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
+
+  private drawThigh(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const grad = ctx.createLinearGradient(8, 0, w - 8, 0);
+    grad.addColorStop(0, '#e8e0f7');
+    grad.addColorStop(0.55, '#b2a4cf');
+    grad.addColorStop(1, '#6b5e8a');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(9, 4, w - 18, h - 8, 16);
+    ctx.fill();
+  }
+
+  private drawShinBoot(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Trouser shin + heavy scuffed leather bouncer boot
+    const grad = ctx.createLinearGradient(12, 0, w - 12, 0);
+    grad.addColorStop(0, '#ddd4f0');
+    grad.addColorStop(0.55, '#a193bd');
+    grad.addColorStop(1, '#5e5278');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(16, 4, w - 32, h - 28, 12);
+    ctx.fill();
+
+    // Heavy boot toe jutting forward
+    ctx.fillStyle = '#1b1126';
+    ctx.beginPath();
+    ctx.roundRect(12, h - 32, w - 14, 26, [8, 14, 6, 6]);
+    ctx.fill();
+    ctx.fillStyle = '#ff2a85';
+    ctx.fillRect(12, h - 10, w - 14, 4);
+  }
+
+  private drawShinSneaker(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Cuffed denim shin + retro 80s neon high-top sneaker!
+    const grad = ctx.createLinearGradient(14, 0, w - 14, 0);
+    grad.addColorStop(0, '#dfe5ff');
+    grad.addColorStop(0.6, '#96a8db');
+    grad.addColorStop(1, '#53628c');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(17, 4, w - 34, h - 30, 11);
+    ctx.fill();
+
+    // High-top white/cyan sneaker
+    ctx.fillStyle = '#f5f2ff';
+    ctx.beginPath();
+    ctx.roundRect(12, h - 32, w - 14, 24, [10, 14, 6, 6]);
+    ctx.fill();
+    ctx.fillStyle = '#00f6ff';
+    ctx.fillRect(12, h - 13, w - 14, 6);
+    ctx.fillStyle = '#ff2a85';
+    ctx.fillRect(24, h - 26, 14, 6);
+  }
+
+  private drawShinApe(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    ctx.fillStyle = '#3f224d';
+    ctx.beginPath();
+    ctx.roundRect(14, 4, w - 28, h - 28, 14);
+    ctx.fill();
+    ctx.fillStyle = '#c89182';
+    ctx.beginPath();
+    ctx.roundRect(10, h - 30, w - 14, 24, [10, 14, 8, 8]);
+    ctx.fill();
+  }
+
+  // --- EXISTING STAGE, HEAD & PROJECTILE BAKERS ---
+
   private drawSkyWindow(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     const grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, '#070212');
@@ -336,15 +734,13 @@ export class AtlasBaker {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Stars
     for (let i = 0; i < 60; i++) {
-      const sx = ((i * 197) % w);
-      const sy = ((i * 89) % Math.floor(h * 0.55));
+      const sx = (i * 197) % w;
+      const sy = (i * 89) % Math.floor(h * 0.55);
       ctx.fillStyle = i % 3 === 0 ? 'rgba(0,240,255,0.6)' : 'rgba(255,220,255,0.55)';
       ctx.fillRect(sx, sy, 2, 2);
     }
 
-    // Striped 80s retro sun
     const sunX = w * 0.5;
     const sunY = h * 0.66;
     const sunR = 76;
@@ -357,14 +753,12 @@ export class AtlasBaker {
     ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Retro horizontal sun cutouts
     ctx.fillStyle = '#4c0d4e';
     for (let i = 0; i < 6; i++) {
       const sy = sunY + 12 + i * 11;
       ctx.fillRect(sunX - sunR - 2, sy, sunR * 2 + 4, 2 + i * 0.9);
     }
 
-    // Distant synthwave city silhouette
     ctx.fillStyle = '#120521';
     let bx = 0;
     let idx = 0;
@@ -372,7 +766,6 @@ export class AtlasBaker {
       const bw = 28 + ((idx * 37) % 44);
       const bh = 28 + ((idx * 53) % 72);
       ctx.fillRect(bx, h - bh, bw - 3, bh);
-      // Tiny glowing neon windows
       ctx.fillStyle = idx % 2 === 0 ? 'rgba(0, 240, 255, 0.35)' : 'rgba(255, 42, 133, 0.35)';
       for (let wy = h - bh + 8; wy < h - 8; wy += 10) {
         for (let wx = bx + 5; wx < bx + bw - 9; wx += 8) {
@@ -384,7 +777,6 @@ export class AtlasBaker {
       idx++;
     }
 
-    // Perspective laser horizon grid right below skyline
     ctx.strokeStyle = 'rgba(0, 240, 255, 0.42)';
     ctx.lineWidth = 1.4;
     for (let i = 0; i < 6; i++) {
@@ -397,11 +789,9 @@ export class AtlasBaker {
   }
 
   private drawBarWall(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    // Grimy brick dive-bar upper wall
     ctx.fillStyle = '#201026';
     ctx.fillRect(0, 0, w, h);
 
-    // Brick pattern
     const bw = 42;
     const bh = 18;
     for (let row = 0; row < 16; row++) {
@@ -414,7 +804,6 @@ export class AtlasBaker {
       }
     }
 
-    // Cut two dusty dive-bar front windows so exterior synthwave sky shows through!
     const winY = 48;
     const winH = 148;
     const windows = [
@@ -423,7 +812,6 @@ export class AtlasBaker {
     ];
     for (const win of windows) {
       ctx.clearRect(win.x, winY, win.w, winH);
-      // Grimy wooden window frame + mullions
       ctx.strokeStyle = '#331c29';
       ctx.lineWidth = 8;
       ctx.strokeRect(win.x, winY, win.w, winH);
@@ -436,12 +824,10 @@ export class AtlasBaker {
       ctx.stroke();
     }
 
-    // Dark weathered wood wainscoting & illuminated back-bar counter
     const counterY = 266;
     ctx.fillStyle = '#1b0d1d';
     ctx.fillRect(0, counterY, w, h - counterY);
 
-    // Back-bar mirror & illuminated liquor bottle shelves (center!)
     const barX = 368;
     const barW = w - 736;
     ctx.fillStyle = '#150924';
@@ -450,7 +836,6 @@ export class AtlasBaker {
     ctx.lineWidth = 6;
     ctx.strokeRect(barX, 118, barW, 160);
 
-    // Illuminated bottle shelves
     for (let shelf = 0; shelf < 2; shelf++) {
       const sy = 178 + shelf * 56;
       ctx.fillStyle = shelf === 0 ? 'rgba(0, 240, 255, 0.32)' : 'rgba(255, 42, 133, 0.32)';
@@ -468,20 +853,17 @@ export class AtlasBaker {
       }
     }
 
-    // Scuffed mahogany bar counter lip
     ctx.fillStyle = '#47222b';
     ctx.fillRect(0, counterY, w, 14);
     ctx.fillStyle = '#733a44';
     ctx.fillRect(0, counterY, w, 3);
 
-    // Vertical wainscoting panels below counter
     ctx.strokeStyle = '#2d162a';
     ctx.lineWidth = 3;
     for (let px = 18; px < w; px += 64) {
       ctx.strokeRect(px, counterY + 24, 48, 116);
     }
 
-    // Crooked dive-bar dartboard on left brick pillar
     const dx = 62;
     const dy = 148;
     ctx.fillStyle = '#140c16';
@@ -501,7 +883,6 @@ export class AtlasBaker {
     ctx.arc(dx, dy, 6, 0, Math.PI * 2);
     ctx.fill();
 
-    // Taped gig flyers on right brick wall
     ctx.save();
     ctx.translate(w - 64, 152);
     ctx.rotate(-0.12);
@@ -525,13 +906,11 @@ export class AtlasBaker {
     color1: string,
     color2: string,
   ): void {
-    // Dark metal sign backing
     ctx.fillStyle = '#11061c';
     ctx.beginPath();
     ctx.roundRect(8, 8, w - 16, h - 16, 12);
     ctx.fill();
 
-    // Glowing neon tube border
     ctx.strokeStyle = color1;
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -550,34 +929,29 @@ export class AtlasBaker {
   }
 
   private drawJukebox(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    // Classic 80s neon-arched dive-bar jukebox
     ctx.fillStyle = '#24122e';
     ctx.beginPath();
     ctx.roundRect(14, 16, w - 28, h - 20, [70, 70, 10, 10]);
     ctx.fill();
 
-    // Neon arch tube
     ctx.strokeStyle = '#ff2a85';
     ctx.lineWidth = 8;
     ctx.beginPath();
     ctx.roundRect(22, 24, w - 44, h - 36, [62, 62, 8, 8]);
     ctx.stroke();
 
-    // Cyan inner bubble tube
     ctx.strokeStyle = '#00f0ff';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.roundRect(32, 34, w - 64, h - 56, [52, 52, 6, 6]);
     ctx.stroke();
 
-    // Illuminated vinyl selector window
     const winGrad = ctx.createLinearGradient(0, 50, 0, 126);
     winGrad.addColorStop(0, '#ffbe2e');
     winGrad.addColorStop(1, '#ff2a85');
     ctx.fillStyle = winGrad;
     ctx.fillRect(42, 56, w - 84, 62);
 
-    // Chrome speaker grille bars
     ctx.fillStyle = '#12081c';
     ctx.fillRect(40, 130, w - 80, 62);
     ctx.fillStyle = '#7bf5ff';
@@ -598,7 +972,6 @@ export class AtlasBaker {
     ctx.roundRect(14, 10, w - 28, h - 20, 14);
     ctx.fill();
 
-    // Steel ribs
     ctx.fillStyle = '#241a2e';
     ctx.fillRect(12, 34, w - 24, 9);
     ctx.fillRect(12, h - 43, w - 24, 9);
@@ -606,7 +979,6 @@ export class AtlasBaker {
     ctx.fillRect(14, 34, w - 28, 2);
     ctx.fillRect(14, h - 43, w - 28, 2);
 
-    // Painted LUH label band
     ctx.fillStyle = '#ff2a85';
     ctx.fillRect(24, h * 0.44, w - 48, 20);
     ctx.fillStyle = '#ffffff';
@@ -616,7 +988,6 @@ export class AtlasBaker {
   }
 
   private drawBarstool(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    // Chrome legs
     ctx.strokeStyle = '#b9c6db';
     ctx.lineWidth = 6;
     ctx.lineCap = 'round';
@@ -629,14 +1000,12 @@ export class AtlasBaker {
     ctx.lineTo(w * 0.5, h - 14);
     ctx.stroke();
 
-    // Foot ring
     ctx.strokeStyle = '#ff2a85';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.ellipse(w * 0.5, h * 0.72, 28, 8, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Red vinyl cushion with silver duct-tape patch!
     ctx.fillStyle = '#cf1c4f';
     ctx.beginPath();
     ctx.roundRect(16, 12, w - 32, 26, 12);
@@ -655,13 +1024,11 @@ export class AtlasBaker {
     ctx.save();
     ctx.translate(cx, cy);
 
-    // Disheveled bedhead dark-purple ape skull
     ctx.fillStyle = '#3f224b';
     ctx.beginPath();
     ctx.arc(0, -4, 54, 0, Math.PI * 2);
     ctx.fill();
 
-    // Bedhead fur tufts
     ctx.beginPath();
     ctx.moveTo(-24, -52);
     ctx.lineTo(-34, -74);
@@ -673,7 +1040,6 @@ export class AtlasBaker {
     ctx.closePath();
     ctx.fill();
 
-    // Ears
     for (const dir of [-1, 1]) {
       ctx.fillStyle = '#4c2a5a';
       ctx.beginPath();
@@ -685,7 +1051,6 @@ export class AtlasBaker {
       ctx.fill();
     }
 
-    // Muzzle / face mask
     ctx.fillStyle = '#d19888';
     ctx.beginPath();
     ctx.ellipse(8, 14, 42, 34, 0, 0, Math.PI * 2);
@@ -694,21 +1059,18 @@ export class AtlasBaker {
     ctx.ellipse(6, -16, 36, 22, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rosy drunk cheeks
     ctx.fillStyle = 'rgba(255, 58, 110, 0.45)';
     ctx.beginPath();
     ctx.ellipse(-18, 10, 14, 9, 0, 0, Math.PI * 2);
     ctx.ellipse(32, 10, 14, 9, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Wide bloodshot disgruntled eyes
     for (const ex of [-10, 22]) {
       ctx.fillStyle = '#ffe0e8';
       ctx.beginPath();
       ctx.arc(ex, -16, 13, 0, Math.PI * 2);
       ctx.fill();
 
-      // Bloodshot veins
       ctx.strokeStyle = '#e0284e';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -718,7 +1080,6 @@ export class AtlasBaker {
       ctx.lineTo(ex + 5, -16);
       ctx.stroke();
 
-      // Pupils with cyan highlight
       ctx.fillStyle = '#12061b';
       ctx.beginPath();
       ctx.arc(ex + 2, -15, 5.5, 0, Math.PI * 2);
@@ -728,12 +1089,10 @@ export class AtlasBaker {
       ctx.arc(ex + 0.5, -17.5, 2.2, 0, Math.PI * 2);
       ctx.fill();
 
-      // Heavy half-shut drunk eyelids
       ctx.fillStyle = '#3f224b';
       ctx.fillRect(ex - 14, -30, 28, 12);
     }
 
-    // Grumpy crooked sneer
     ctx.strokeStyle = '#240f22';
     ctx.lineWidth = 5;
     ctx.lineCap = 'round';
@@ -753,78 +1112,6 @@ export class AtlasBaker {
     ctx.fill();
   }
 
-  private drawTorso(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    // Neutral light-shaded muscular arcade jacket torso (tinted per fighter in shader)
-    const grad = ctx.createLinearGradient(12, 8, w - 12, h - 8);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.5, '#d6cee3');
-    grad.addColorStop(1, '#7f7296');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.roundRect(12, 10, w - 24, h - 18, [26, 26, 18, 18]);
-    ctx.fill();
-
-    // Collar V-cut + jacket lapel accents
-    ctx.fillStyle = '#2e223d';
-    ctx.beginPath();
-    ctx.moveTo(w * 0.3, 10);
-    ctx.lineTo(w * 0.5, 42);
-    ctx.lineTo(w * 0.7, 10);
-    ctx.closePath();
-    ctx.fill();
-
-    // Belt buckle
-    ctx.fillStyle = '#251a33';
-    ctx.fillRect(14, h - 26, w - 28, 12);
-    ctx.fillStyle = '#fff0b8';
-    ctx.fillRect(w * 0.5 - 9, h - 26, 18, 12);
-  }
-
-  private drawArmFist(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    // Sleeved upper/forearm
-    const grad = ctx.createLinearGradient(8, 0, w - 8, 0);
-    grad.addColorStop(0, '#f4eeff');
-    grad.addColorStop(0.55, '#c8bddb');
-    grad.addColorStop(1, '#7c6f94');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.roundRect(14, 6, w - 28, h - 34, 12);
-    ctx.fill();
-
-    // Taped dive-bar brawler fist with knuckle ridges!
-    ctx.fillStyle = '#ffe2d1';
-    ctx.beginPath();
-    ctx.roundRect(8, h - 38, w - 16, 32, 12);
-    ctx.fill();
-    // White wrist wrap + neon knuckle tape
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(11, h - 42, w - 22, 9);
-    ctx.strokeStyle = 'rgba(40, 18, 48, 0.55)';
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(10, h - 36, w - 20, 28);
-  }
-
-  private drawLegBoot(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    // Denim/trouser leg
-    const grad = ctx.createLinearGradient(10, 0, w - 10, 0);
-    grad.addColorStop(0, '#dfd6f2');
-    grad.addColorStop(0.55, '#a698bf');
-    grad.addColorStop(1, '#5d5275');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.roundRect(14, 6, w - 28, h - 30, 11);
-    ctx.fill();
-
-    // Chunky scuffed barroom boot sticking forward
-    ctx.fillStyle = '#1b1126';
-    ctx.beginPath();
-    ctx.roundRect(10, h - 32, w - 12, 26, [8, 12, 6, 6]);
-    ctx.fill();
-    // Neon sole rim
-    ctx.fillStyle = '#ff2a85';
-    ctx.fillRect(10, h - 10, w - 12, 4);
-  }
-
   private drawTie(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     ctx.fillStyle = '#ff2a6d';
     ctx.beginPath();
@@ -838,7 +1125,6 @@ export class AtlasBaker {
   }
 
   private drawTruckerHat(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    // Classic black/white trucker hat boomerang
     ctx.fillStyle = '#1b1624';
     ctx.beginPath();
     ctx.arc(w * 0.44, h * 0.58, 28, Math.PI, 0);
@@ -849,7 +1135,6 @@ export class AtlasBaker {
     ctx.lineTo(w * 0.52, h * 0.58);
     ctx.closePath();
     ctx.fill();
-    // Brim with neon rim
     ctx.fillStyle = '#140f1c';
     ctx.beginPath();
     ctx.roundRect(w * 0.36, h * 0.52, w * 0.58, 12, 6);
@@ -865,10 +1150,8 @@ export class AtlasBaker {
     ctx.roundRect(12, 34, w - 24, h - 42, 10);
     ctx.fill();
     ctx.fillRect(w * 0.5 - 6, 8, 12, 30);
-    // Label
     ctx.fillStyle = '#ffbe2e';
     ctx.fillRect(14, 52, w - 28, 18);
-    // Glossy streak
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     ctx.fillRect(18, 38, 5, h - 54);
   }
@@ -961,5 +1244,9 @@ export class AtlasBaker {
 
   public getHeadKey(id: FighterId): SpriteKey {
     return `head_${id}` as SpriteKey;
+  }
+
+  public getTorsoKey(id: FighterId): SpriteKey {
+    return `torso_${id}` as SpriteKey;
   }
 }

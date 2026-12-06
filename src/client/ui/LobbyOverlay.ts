@@ -29,17 +29,23 @@ export class LobbyOverlay {
   private readonly menuCard: HTMLDivElement;
   private readonly postMatchBar: HTMLDivElement;
   private readonly rotateGuard: HTMLDivElement;
+  private readonly matchKeyBar: HTMLDivElement;
+  private readonly controlsModal: HTMLDivElement;
 
+  private readonly keysBtn: HTMLButtonElement;
   private readonly musicBtn: HTMLButtonElement;
   private readonly sfxBtn: HTMLButtonElement;
   private readonly fxBtn: HTMLButtonElement;
   private readonly menuBtn: HTMLButtonElement;
 
   private mode: GameMode = 'cpu';
+  private activeMatchMode: GameMode = 'cpu';
   private p1Choice: FighterId = 'jenkins';
   private p2Choice: FighterId = 'd-rock';
   private pickingSlot: PlayerSlot = 0;
   private difficulty: CpuDifficulty = 'buzzed';
+  private controlsOpen = false;
+  private superReadyGlow = false;
 
   // Online room state
   private onlineRole: PlayerSlot | null = null;
@@ -51,15 +57,29 @@ export class LobbyOverlay {
 
   private readonly cb: LobbyCallbacks;
 
-  constructor(cb: LobbyCallbacks, initialMusicMuted: boolean, initialSfxMuted: boolean, initialFx: FxQuality) {
+  constructor(
+    cb: LobbyCallbacks,
+    initialMusicMuted: boolean,
+    initialSfxMuted: boolean,
+    initialFx: FxQuality,
+  ) {
     this.cb = cb;
 
     this.root = document.createElement('div');
     this.root.className = 'ui-layer';
 
-    // Top-right corner utility controls
+    // Corner / Bottom-center quick controls
     const topBar = document.createElement('div');
     topBar.className = 'top-controls';
+
+    this.keysBtn = document.createElement('button');
+    this.keysBtn.type = 'button';
+    this.keysBtn.className = 'pill-btn pill-keys';
+    this.keysBtn.textContent = 'KEYS (?)';
+    this.keysBtn.addEventListener('click', () => {
+      this.cb.onUserGesture();
+      this.toggleControlsModal();
+    });
 
     this.fxBtn = document.createElement('button');
     this.fxBtn.type = 'button';
@@ -97,14 +117,28 @@ export class LobbyOverlay {
     this.menuBtn.textContent = 'MENU';
     this.menuBtn.addEventListener('click', () => {
       this.cb.onUserGesture();
+      this.setControlsModalOpen(false);
       this.cb.onReturnToMenu();
     });
 
-    topBar.append(this.fxBtn, this.musicBtn, this.sfxBtn, this.menuBtn);
+    topBar.append(this.keysBtn, this.fxBtn, this.musicBtn, this.sfxBtn, this.menuBtn);
 
     // Main glassmorphic dive-bar lobby card
     this.menuCard = document.createElement('div');
     this.menuCard.className = 'lobby-card';
+
+    // Compact desktop keycap bar displayed cleanly during active fights
+    this.matchKeyBar = document.createElement('div');
+    this.matchKeyBar.className = 'match-key-bar is-hidden';
+
+    // Full PC Keyboard & Combat Reference Modal
+    this.controlsModal = document.createElement('div');
+    this.controlsModal.className = 'controls-modal is-hidden';
+    this.controlsModal.addEventListener('click', (ev) => {
+      if (ev.target === this.controlsModal) {
+        this.setControlsModalOpen(false);
+      }
+    });
 
     // Post-match floating rematch bar
     this.postMatchBar = document.createElement('div');
@@ -121,16 +155,61 @@ export class LobbyOverlay {
       </div>
     `;
 
-    this.root.append(topBar, this.menuCard, this.postMatchBar, this.rotateGuard);
+    this.root.append(
+      topBar,
+      this.menuCard,
+      this.matchKeyBar,
+      this.postMatchBar,
+      this.controlsModal,
+      this.rotateGuard,
+    );
+
+    // Quick keyboard shortcut (? / F1 to toggle reference, Esc to close)
+    window.addEventListener('keydown', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (ev.key === '?' || ev.code === 'F1') {
+        ev.preventDefault();
+        this.toggleControlsModal();
+      } else if (ev.code === 'Escape' && this.controlsOpen) {
+        ev.preventDefault();
+        this.setControlsModalOpen(false);
+      }
+    });
+
     this.renderMenu();
+    this.renderControlsModal();
   }
 
-  public setInMatch(inMatch: boolean): void {
+  public toggleControlsModal(): void {
+    this.setControlsModalOpen(!this.controlsOpen);
+  }
+
+  public setControlsModalOpen(open: boolean): void {
+    this.controlsOpen = open;
+    this.controlsModal.classList.toggle('is-hidden', !open);
+    if (open) {
+      this.renderControlsModal();
+    }
+  }
+
+  public setSuperReady(ready: boolean): void {
+    if (this.superReadyGlow === ready) return;
+    this.superReadyGlow = ready;
+    const chip = this.matchKeyBar.querySelector('.k-super');
+    if (chip) chip.classList.toggle('is-super-ready', ready);
+  }
+
+  public setInMatch(inMatch: boolean, matchMode: GameMode = this.mode): void {
+    this.activeMatchMode = matchMode;
     this.root.classList.toggle('is-in-match', inMatch);
     this.menuCard.classList.toggle('is-hidden', inMatch);
     this.menuBtn.classList.toggle('is-hidden', !inMatch);
+    this.matchKeyBar.classList.toggle('is-hidden', !inMatch);
     this.rotateGuard.classList.toggle('is-hidden', !inMatch);
-    if (!inMatch) {
+    if (inMatch) {
+      this.renderMatchKeyBar();
+    } else {
       this.postMatchBar.classList.add('is-hidden');
       this.renderMenu();
     }
@@ -201,10 +280,82 @@ export class LobbyOverlay {
     this.renderMenu();
   }
 
+  private renderMatchKeyBar(): void {
+    if (this.activeMatchMode === 'local2p') {
+      this.matchKeyBar.innerHTML = `
+        <span class="kb-group p1"><b>P1</b> <kbd>WASD</kbd> Move · <kbd>F</kbd> Jab · <kbd>G</kbd> Heavy · <kbd>H</kbd> Spec · <kbd>T</kbd> Parry · <kbd>R</kbd> Super</span>
+        <span class="kb-sep">|</span>
+        <span class="kb-group p2"><b>P2</b> <kbd>↑←↓→</kbd> Move · <kbd>J</kbd> Jab · <kbd>K</kbd> Heavy · <kbd>L</kbd> Spec · <kbd>U</kbd> Parry · <kbd>I</kbd> Super</span>
+      `;
+    } else {
+      this.matchKeyBar.innerHTML = `
+        <span class="kb-item"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move/Jump</span>
+        <span class="kb-item"><kbd>J</kbd> Jab</span>
+        <span class="kb-item"><kbd>K</kbd> Heavy</span>
+        <span class="kb-item"><kbd>S</kbd>+<kbd>K</kbd> Sweep</span>
+        <span class="kb-item"><kbd>L</kbd> Special</span>
+        <span class="kb-item"><kbd>Space</kbd> Parry/Block</span>
+        <span class="kb-item k-super ${this.superReadyGlow ? 'is-super-ready' : ''}"><kbd>I</kbd> SUPER!</span>
+      `;
+    }
+  }
+
+  private renderControlsModal(): void {
+    const p1 = getFighterDef(this.room ? this.room.fighters[0] : this.p1Choice);
+    const p2 = getFighterDef(this.room ? this.room.fighters[1] : this.p2Choice);
+
+    this.controlsModal.innerHTML = `
+      <div class="controls-sheet">
+        <div class="controls-header">
+          <div>
+            <h3>PC KEYBOARD CONTROLLER SCHEME</h3>
+            <p>Press <kbd>?</kbd> or <kbd>Esc</kbd> anytime to toggle this reference</p>
+          </div>
+          <button type="button" class="pill-btn close-controls-btn">CLOSE ✕</button>
+        </div>
+
+        <div class="controls-grid">
+          <div class="controls-panel">
+            <div class="panel-title cyan">1P / VS CPU / ONLINE 1V1</div>
+            <div class="key-row"><span class="key-caps"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span>Jump / Walk / Crouch</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>J</kbd> / <kbd>Z</kbd></span><span>Light Jab (chains into Heavy/Special!)</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>K</kbd> / <kbd>X</kbd></span><span>Heavy Hit · Hold <kbd>S</kbd>+<kbd>K</kbd> to Sweep</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>L</kbd> / <kbd>C</kbd></span><span>Signature Special (Hat, Bottle, Slam, Uppercut, Spew)</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>Space</kbd> / <kbd>U</kbd></span><span>Hold to Block · Tap right before hit to <b>PARRY</b>!</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>I</kbd> / <kbd>J</kbd>+<kbd>K</kbd></span><span><b>100% HYPE SUPER FINISHER!</b></span></div>
+          </div>
+
+          <div class="controls-panel">
+            <div class="panel-title magenta">LOCAL 2P SHARED KEYBOARD</div>
+            <div class="sub-label">Player 1 (Left Side)</div>
+            <div class="key-row"><span class="key-caps"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Move / Jump / Crouch</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>F</kbd> <kbd>G</kbd> <kbd>H</kbd></span><span>Jab · Heavy · Special</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>T</kbd> / <kbd>R</kbd></span><span>Block & Parry · Super Finisher</span></div>
+            <div class="sub-label" style="margin-top:6px;">Player 2 (Right Side)</div>
+            <div class="key-row"><span class="key-caps"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span>Move / Jump / Crouch</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd></span><span>Jab · Heavy · Special</span></div>
+            <div class="key-row"><span class="key-caps"><kbd>U</kbd> / <kbd>I</kbd></span><span>Block & Parry · Super Finisher</span></div>
+          </div>
+        </div>
+
+        <div class="matchup-moves">
+          <div><b class="cyan">${p1.name}:</b> Special = <em>${p1.specialName}</em> · Super = <em>${p1.superName}</em></div>
+          <div><b class="magenta">${p2.name}:</b> Special = <em>${p2.specialName}</em> · Super = <em>${p2.superName}</em></div>
+        </div>
+
+        <div class="pro-tips">
+          <b>BRAWL TIPS:</b> Land <kbd>J</kbd> → cancel straight into <kbd>K</kbd> → <kbd>L</kbd> for quick 3-hit combos · Jump + <kbd>J</kbd>/<kbd>K</kbd> does an overhead flying knee/elbow · Tap <kbd>Space</kbd> right as a punch lands to <b>PARRY</b> (0 damage, +16% Hype, staggers attacker!).
+        </div>
+      </div>
+    `;
+
+    const closeBtn = this.controlsModal.querySelector('.close-controls-btn');
+    closeBtn?.addEventListener('click', () => this.setControlsModalOpen(false));
+  }
+
   private renderMenu(): void {
     this.menuCard.innerHTML = '';
 
-    // Title header
     const header = document.createElement('div');
     header.className = 'lobby-header';
     header.innerHTML = `
@@ -213,7 +364,6 @@ export class LobbyOverlay {
     `;
     this.menuCard.appendChild(header);
 
-    // Mode tabs
     const tabs = document.createElement('div');
     tabs.className = 'mode-tabs';
     const modes: Array<{ id: GameMode; label: string }> = [
@@ -239,17 +389,14 @@ export class LobbyOverlay {
     }
     this.menuCard.appendChild(tabs);
 
-    // Online Room Code bar
     if (this.mode === 'online') {
       this.menuCard.appendChild(this.buildOnlineSection());
     }
 
-    // Fighter Select Grid (always shown except before creating/joining online room)
     if (this.mode !== 'online' || this.room) {
       this.menuCard.appendChild(this.buildRosterSection());
     }
 
-    // Footer action row
     this.menuCard.appendChild(this.buildFooterSection());
   }
 
@@ -357,7 +504,6 @@ export class LobbyOverlay {
     const wrap = document.createElement('div');
     wrap.className = 'roster-wrap';
 
-    // Slot selector for CPU & Local 2P
     if (this.mode !== 'online') {
       const slotRow = document.createElement('div');
       slotRow.className = 'slot-toggle-row';
@@ -405,7 +551,6 @@ export class LobbyOverlay {
       wrap.appendChild(slotRow);
     }
 
-    // 5-fighter roster grid
     const grid = document.createElement('div');
     grid.className = 'fighter-grid';
 
@@ -445,7 +590,6 @@ export class LobbyOverlay {
     }
     wrap.appendChild(grid);
 
-    // Highlighted fighter moveset readout
     const inspectId =
       this.mode === 'online' && this.room && this.onlineRole !== null
         ? this.room.fighters[this.onlineRole]
@@ -468,6 +612,10 @@ export class LobbyOverlay {
     const foot = document.createElement('div');
     foot.className = 'lobby-footer';
 
+    // Action buttons row
+    const btnRow = document.createElement('div');
+    btnRow.className = 'footer-actions';
+
     if (this.mode === 'online') {
       if (this.room && this.onlineRole !== null) {
         const myReady = this.room.ready[this.onlineRole];
@@ -479,7 +627,7 @@ export class LobbyOverlay {
           this.cb.onUserGesture();
           this.cb.onOnlineToggleReady();
         });
-        foot.appendChild(readyBtn);
+        btnRow.appendChild(readyBtn);
       }
     } else {
       const startBtn = document.createElement('button');
@@ -488,18 +636,42 @@ export class LobbyOverlay {
       startBtn.textContent = this.mode === 'cpu' ? 'FIGHT CPU!' : 'START LOCAL 2P BRAWL!';
       startBtn.addEventListener('click', () => {
         this.cb.onUserGesture();
-        this.cb.onStartLocal(this.mode === 'cpu' ? 'cpu' : 'local2p', this.p1Choice, this.p2Choice, this.difficulty);
+        this.cb.onStartLocal(
+          this.mode === 'cpu' ? 'cpu' : 'local2p',
+          this.p1Choice,
+          this.p2Choice,
+          this.difficulty,
+        );
       });
-      foot.appendChild(startBtn);
+      btnRow.appendChild(startBtn);
     }
 
-    const keysHint = document.createElement('div');
-    keysHint.className = 'keys-hint';
-    keysHint.textContent =
-      this.mode === 'local2p'
-        ? 'P1: WASD + F(Jab) G(Heavy) H(Spec) T(Parry) R(Super)  |  P2: Arrows + J/K/L/U/I'
-        : 'Desktop: WASD/Arrows + J(Jab) K(Heavy) L(Special) U/Space(Parry) I(Super) · Mobile: Landscape Touch Pad';
-    foot.appendChild(keysHint);
+    const guideBtn = document.createElement('button');
+    guideBtn.type = 'button';
+    guideBtn.className = 'secondary-btn';
+    guideBtn.textContent = 'PC CONTROLS (?)';
+    guideBtn.addEventListener('click', () => {
+      this.cb.onUserGesture();
+      this.setControlsModalOpen(true);
+    });
+    btnRow.appendChild(guideBtn);
+
+    foot.appendChild(btnRow);
+
+    // Visual keycap controller quick-reference directly in the lobby!
+    const kbCard = document.createElement('div');
+    kbCard.className = 'lobby-kb-strip';
+    if (this.mode === 'local2p') {
+      kbCard.innerHTML = `
+        <div class="kb-line"><span class="cyan"><b>P1:</b></span> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move · <kbd>F</kbd> Jab · <kbd>G</kbd> Heavy · <kbd>H</kbd> Special · <kbd>T</kbd> Parry · <kbd>R</kbd> Super</div>
+        <div class="kb-line"><span class="magenta"><b>P2:</b></span> <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> Move · <kbd>J</kbd> Jab · <kbd>K</kbd> Heavy · <kbd>L</kbd> Special · <kbd>U</kbd> Parry · <kbd>I</kbd> Super</div>
+      `;
+    } else {
+      kbCard.innerHTML = `
+        <div class="kb-line"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move/Jump · <kbd>J</kbd> Jab · <kbd>K</kbd> Heavy (<kbd>S</kbd>+<kbd>K</kbd> Sweep) · <kbd>L</kbd> Special · <kbd>Space</kbd> Block/Parry · <kbd>I</kbd> Super</div>
+      `;
+    }
+    foot.appendChild(kbCard);
 
     return foot;
   }

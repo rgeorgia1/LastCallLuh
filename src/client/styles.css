@@ -448,15 +448,239 @@ body,
   cursor: pointer;
 }
 
-.keys-hint {
+.footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 21px;
+  padding: 2px 6px;
+  margin: 0 1px;
+  border-radius: 5px;
+  border: 1px solid rgba(0, 246, 255, 0.55);
+  border-bottom-width: 2.5px;
+  background: rgba(16, 8, 34, 0.94);
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
-  color: #a999c9;
+  font-weight: 800;
+  line-height: 1.2;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.lobby-kb-strip {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(15, 6, 32, 0.8);
+  border: 1px solid rgba(0, 246, 255, 0.25);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #d6c8ef;
   text-align: center;
+}
+
+.kb-line {
+  line-height: 1.6;
+}
+
+.cyan {
+  color: #00f6ff;
+}
+
+.magenta {
+  color: #ff4fa0;
+}
+
+.pill-keys {
+  border-color: rgba(255, 190, 46, 0.65);
+  color: #ffe8a3;
+}
+
+/* Always-visible desktop keycap cheat bar during active matches */
+.match-key-bar {
+  position: fixed;
+  bottom: max(42px, calc(env(safe-area-inset-bottom) + 36px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  pointer-events: none;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(10, 4, 24, 0.78);
+  border: 1px solid rgba(0, 246, 255, 0.35);
+  backdrop-filter: blur(6px);
+  font-size: 11px;
+  font-weight: 700;
+  color: #e6dcff;
+  white-space: nowrap;
+}
+
+.match-key-bar .kb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.match-key-bar .k-super.is-super-ready {
+  color: #ffbe2e;
+  text-shadow: 0 0 10px rgba(255, 190, 46, 0.9);
+}
+
+.match-key-bar .k-super.is-super-ready kbd {
+  border-color: #ffbe2e;
+  background: #ff2a85;
+  animation: superPulse 0.65s infinite alternate;
+}
+
+.match-key-bar .kb-sep {
+  opacity: 0.35;
+}
+
+/* Hide desktop keycap bar on touch/mobile screens where the virtual TouchPad is used */
+@media (hover: none), (pointer: coarse), (max-width: 820px) {
+  .match-key-bar {
+    display: none !important;
+  }
+}
+
+/* Full PC Keyboard Controller Scheme Modal */
+.controls-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(6, 2, 16, 0.82);
+  backdrop-filter: blur(8px);
+}
+
+.controls-sheet {
+  width: min(94vw, 760px);
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 18px 20px;
+  border-radius: 18px;
+  background: rgba(14, 6, 30, 0.96);
+  border: 1.5px solid rgba(0, 246, 255, 0.55);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.75), 0 0 28px rgba(0, 246, 255, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.controls-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.controls-header h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #00f6ff;
+}
+
+.controls-header p {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: #b5a6d4;
+}
+
+.controls-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 680px) {
+  .controls-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.controls-panel {
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(24, 10, 46, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.panel-title {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  margin-bottom: 2px;
+}
+
+.sub-label {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #cbbbe6;
+}
+
+.key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #ede6ff;
+}
+
+.key-caps {
+  flex-shrink: 0;
+}
+
+.matchup-moves {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(255, 42, 133, 0.1);
+  border: 1px solid rgba(255, 42, 133, 0.35);
+  font-size: 12px;
+  color: #f3ecff;
+}
+
+.pro-tips {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #c2eefc;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(0, 246, 255, 0.08);
+  border: 1px solid rgba(0, 246, 255, 0.25);
 }
 
 .post-match-bar {
   position: fixed;
-  bottom: max(22px, env(safe-area-inset-bottom));
+  bottom: max(76px, calc(env(safe-area-inset-bottom) + 64px));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -478,14 +702,10 @@ body,
     max(18px, env(safe-area-inset-left));
 }
 
-/* Hide touch pad cleanly on pure desktop pointer-fine devices unless narrow */
-@media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+/* Hide mobile touch pad cleanly on desktop pointer-fine devices so the desktop keyboard bar shines */
+@media (hover: hover) and (pointer: fine) and (min-width: 960px) {
   .touch-pad {
-    opacity: 0.18;
-    transition: opacity 180ms ease;
-  }
-  .touch-pad:hover {
-    opacity: 0.92;
+    display: none !important;
   }
 }
 

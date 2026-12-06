@@ -54,7 +54,8 @@ flowchart TD
 | [src/shared/cpuAi.ts](./src/shared/cpuAi.ts) | Heuristic fighting bot with threat-reaction parry/block, anti-air, zoning, and Super usage across 3 difficulties. |
 | [src/shared/protocol.ts](./src/shared/protocol.ts) | Unambiguous 4-char room code validation and strict runtime JSON parsers for WebSocket messages. |
 | [src/client/render/NormalMapBaker.ts](./src/client/render/NormalMapBaker.ts) | Pure RGBA normal+specular generator (alpha bevel + spherical dome + Sobel detail). |
-| [src/client/render/AtlasBaker.ts](./src/client/render/AtlasBaker.ts) | Bakes dive-bar art, limbs, projectiles, procedural Drunk Ape, and loaded buddy PNGs into one `2048x1024` atlas pair. |
+| [src/client/render/AtlasBaker.ts](./src/client/render/AtlasBaker.ts) | Bakes dive-bar art, 5 bespoke fighter outfits, multi-bone limb segments, projectiles, procedural Drunk Ape, and buddy PNGs into one `2048x2048` atlas pair. |
+| [src/client/render/FighterRig.ts](./src/client/render/FighterRig.ts) | Connected 2-bone hierarchical fighter skeleton (pelvis/torso/neck/head/shoulders/elbows/hips/knees) with unique fighter proportions, props, and per-move keyframed animations. |
 | [src/client/render/shaders.ts](./src/client/render/shaders.ts) | All 5 GLSL ES 3.00 shader stages (`lit25d`, `floor3d`, `smokeFog`, `bloom`, `post`). |
 | [src/client/render/WebGLRenderer.ts](./src/client/render/WebGLRenderer.ts) | Multi-pass WebGL2 compositor (reflection FBO, scene FBO, half-res bloom ping-pong, post pass) + `Canvas2D` fallback. |
 | [src/client/render/Camera25D.ts](./src/client/render/Camera25D.ts) | Dynamic fighting camera (midpoint pan, distance/Super/KO zoom, trauma shake, radial shockwave queue). |

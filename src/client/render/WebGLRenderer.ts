@@ -9,6 +9,7 @@ import {
 } from '../../shared/types';
 import { AtlasBaker, type SpriteKey } from './AtlasBaker';
 import type { Camera25D } from './Camera25D';
+import { buildFighterRigQuads } from './FighterRig';
 import type { ParticleSystem } from './ParticleSystem';
 import {
   BLOOM_BLUR_FRAG,
@@ -28,12 +29,6 @@ interface FramebufferTarget {
   tex: WebGLTexture;
   width: number;
   height: number;
-}
-
-function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const n = parseInt(clean, 16);
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
 const FLOATS_PER_VERTEX = 14; // pos(2) uv(2) color(4) fx(4) normalFlip(2)
@@ -429,244 +424,26 @@ export class WebGL25DRenderer {
   }
 
   private enqueueFighter(f: FighterState, time: number): void {
-    const def = getFighterDef(f.id);
-    const [pr, pg, pb] = hexToRgb(def.palette.primary);
-    const [sr, sg, sb] = hexToRgb(def.palette.secondary);
-    const [ar, ag, ab] = hexToRgb(def.palette.accent);
-
-    const baseX = f.x;
-    const baseY = FLOOR_SCREEN_Y - f.y;
-    const dir = f.facing;
-    const crouchScale = f.action === 'crouch' ? 0.74 : 1;
-    const breathe = f.action === 'idle' ? Math.sin(time * 6.5 + f.slot * 2.1) * 3.5 : 0;
-    const walkPhase = f.action === 'walk' ? Math.sin(time * 18) : 0;
-
-    let bodyTilt = 0;
-    let bodyDrop = 0;
-    let armPunch = 0;
-    let kickExt = 0;
-
-    if (f.action === 'walk') {
-      bodyTilt = dir * 0.08;
-    } else if (f.action === 'block') {
-      bodyTilt = -dir * 0.14;
-    } else if (f.action === 'hitstun') {
-      bodyTilt = -dir * 0.34;
-    } else if (f.action === 'knockdown' || f.action === 'ko') {
-      bodyTilt = -dir * 1.42;
-      bodyDrop = 46;
-    } else if (f.action === 'victory') {
-      bodyDrop = -Math.abs(Math.sin(time * 8)) * 18;
-    } else if (f.action === 'attack' && f.move) {
-      const m = def.moves[f.move];
-      const active = f.actionTick >= m.startup && f.actionTick < m.startup + m.active;
-      const windup = f.actionTick < m.startup;
-      if (f.move === 'sweep' || f.move === 'crouchLight') {
-        kickExt = active ? 1 : windup ? -0.35 : 0.25;
-        bodyDrop = 20;
-      } else {
-        armPunch = active ? 1 : windup ? -0.45 : 0.25;
-        bodyTilt = dir * (active ? 0.22 : -0.14);
-      }
-    }
-
-    const zapPulse = f.zapTicks > 0 ? 1 : 0;
-    const parryGlow = f.parryWindowTicks > 0 || f.action === 'parrySuccess' ? 0.55 : 0;
-    const hitFlash = Math.max(f.hitFlash, parryGlow);
-    const sx = f.squashX;
-    const sy = f.squashY * crouchScale;
-
-    const torsoY = baseY - 56 * sy + breathe + bodyDrop;
-    const headY = torsoY - 46 * sy;
-
-    // 1. Back leg (2.5D depth darkened)
-    this.pushQuad(
-      'leg',
-      baseX - dir * (16 + walkPhase * 14),
-      baseY - 25 * sy + bodyDrop * 0.4,
-      30 * sx,
-      56 * sy,
-      bodyTilt * 0.6 - walkPhase * 0.42,
-      dir,
-      -0.12,
-      sr * 0.72,
-      sg * 0.72,
-      sb * 0.78,
-      1,
-      hitFlash,
-      f.sickMix * 0.4,
-      0,
-      zapPulse,
-    );
-
-    // 2. Back arm (recessed brawler guard)
-    this.pushQuad(
-      'arm',
-      baseX - dir * 24,
-      torsoY + 2,
-      28 * sx,
-      52 * sy,
-      bodyTilt - dir * (0.55 + walkPhase * 0.35),
-      dir,
-      -0.1,
-      pr * 0.68,
-      pg * 0.68,
-      pb * 0.75,
-      1,
-      hitFlash,
-      f.sickMix * 0.4,
-      0,
-      zapPulse,
-    );
-
-    // 3. Torso / Dive-Bar Jacket
-    this.pushQuad(
-      'torso',
-      baseX,
-      torsoY,
-      62 * sx,
-      74 * sy,
-      bodyTilt,
-      dir,
-      0.0,
-      pr,
-      pg,
-      pb,
-      1,
-      hitFlash,
-      f.sickMix * 0.45,
-      f.meter >= 100 ? 0.14 + Math.sin(time * 10) * 0.08 : 0,
-      zapPulse,
-    );
-
-    // 4. Crooked tie / neon accent
-    this.pushQuad(
-      'tie',
-      baseX + dir * 8,
-      torsoY + 4,
-      18 * sx,
-      38 * sy,
-      bodyTilt + Math.sin(time * 9 + f.slot) * 0.14,
-      dir,
-      0.03,
-      ar,
-      ag,
-      ab,
-      1,
-      hitFlash,
-      0,
-      0.22,
-      zapPulse,
-    );
-
-    // 5. Front leg (kicks out on sweep / shin kick)
-    this.pushQuad(
-      'leg',
-      baseX + dir * (16 + walkPhase * 14 + kickExt * 36),
-      baseY - 25 * sy + bodyDrop * 0.4 - kickExt * 6,
-      31 * sx,
-      56 * sy,
-      bodyTilt * 0.5 + walkPhase * 0.42 - dir * kickExt * 1.25,
-      dir,
-      0.05,
-      sr * 1.15,
-      sg * 1.15,
-      sb * 1.2,
-      1,
-      hitFlash,
-      f.sickMix * 0.4,
-      0,
-      zapPulse,
-    );
-
-    // 6. Oversized Expressive 3D-Normal-Mapped Buddy / Ape Head!
-    const headBoost =
-      f.action === 'attack' && f.move === 'super' && f.id === 'jenkins' ? 1.32 : 1.0;
-    const headSize = 78 * headBoost;
-    this.pushQuad(
-      this.atlas.getHeadKey(f.id),
-      baseX + dir * (6 + armPunch * 8),
-      headY,
-      headSize * sx,
-      headSize * sy,
-      bodyTilt * 0.85,
-      dir,
-      0.08,
-      1,
-      1,
-      1,
-      1,
-      hitFlash,
-      f.sickMix,
-      f.meter >= 100 ? 0.08 : 0,
-      zapPulse,
-    );
-
-    // 7. Front arm / punching taped brawler fist
-    const armX = baseX + dir * (22 + armPunch * 38);
-    const armY = torsoY - 4 - (f.move === 'special' && f.id === 'guyborg' ? 24 : 0);
-    this.pushQuad(
-      'arm',
-      armX,
-      armY,
-      30 * sx,
-      54 * sy,
-      bodyTilt - dir * (f.action === 'block' ? 1.1 : armPunch * 1.48 - 0.42),
-      dir,
-      0.1,
-      pr * 1.12,
-      pg * 1.12,
-      pb * 1.15,
-      1,
-      hitFlash,
-      f.sickMix * 0.4,
-      armPunch > 0.6 ? 0.35 : 0,
-      zapPulse,
-    );
-
-    // 8. Neon swing smear arc during active attack frames
-    if (armPunch > 0.6 || kickExt > 0.6) {
-      const heavy = f.move === 'heavy' || f.move === 'special' || f.move === 'super' || f.move === 'sweep';
+    const cmds = buildFighterRigQuads(f, time, this.atlas.getHeadKey(f.id));
+    for (let i = 0; i < cmds.length; i++) {
+      const c = cmds[i]!;
       this.pushQuad(
-        'fistSwing',
-        baseX + dir * (heavy ? 66 : 48),
-        kickExt > 0.6 ? baseY - 22 : torsoY - 6,
-        heavy ? 88 : 58,
-        heavy ? 54 : 34,
-        0,
-        dir,
-        0.14,
-        ar,
-        ag,
-        ab,
-        0.85,
-        0,
-        0,
-        1.1,
-        0,
-      );
-    }
-
-    // 9. Crisp cyan parry shield aura when blocking/parrying
-    if (f.action === 'block' || f.parryWindowTicks > 0 || f.action === 'parrySuccess') {
-      const isParry = f.parryWindowTicks > 0 || f.action === 'parrySuccess';
-      this.pushQuad(
-        'softGlow',
-        baseX + dir * 24,
-        torsoY - 8,
-        isParry ? 92 : 68,
-        isParry ? 116 : 92,
-        0,
-        dir,
-        0.15,
-        isParry ? 0.1 : 0.45,
-        isParry ? 1.0 : 0.72,
-        1.0,
-        isParry ? 0.52 : 0.28,
-        0,
-        0,
-        isParry ? 1.2 : 0.4,
-        0,
+        c.key,
+        c.cx,
+        c.cy,
+        c.w,
+        c.h,
+        c.rot,
+        c.flipX,
+        c.zDepth,
+        c.r,
+        c.g,
+        c.b,
+        c.a,
+        c.hitFlash,
+        c.sickMix,
+        c.emissive,
+        c.zapPulse,
       );
     }
   }
